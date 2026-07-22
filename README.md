@@ -6,7 +6,7 @@ Cartopolis turns present-day OpenStreetMap data into a completely static late-19
 
 The style is not a theme or a filter — no beige overlay, no pixelation pass. It emerges from a deliberately restricted raster pipeline: integer pixel rounding with no antialiasing, the 216-color palette with zero dithering, aggressive Douglas–Peucker geometry simplification. Why and how: [blog post](https://seriot.ch/drawing/cartopolis/).
 
-![Bern at zoom 6](bern_z6.gif)
+<img src="blog_hero.gif" alt="Lausanne" width="500" style="display:block; margin:0 auto; max-width:500; width:100%;">
 
 **Live:** [seriot.ch/cartopolis](https://seriot.ch/cartopolis/) — the whole of Switzerland as static files.
 
@@ -30,7 +30,7 @@ A whole-Switzerland bake takes roughly 15 minutes and produces about 500 MB of p
 
 ## How it works
 
-<img src="architecture.png" alt="Cartopolis architecture" width="552" style="display:block; margin:0 auto; max-width:552px; width:100%;">
+<img src="architecture.png" alt="Cartopolis architecture" width="500" style="display:block; margin:0 auto; max-width:500; width:100%;">
 
 The compiler streams the extract one 0.25° cell at a time, quantizes every coordinate to a canonical 0.25 m grid (identical in Python and JavaScript), simplifies geometry per zoom level, and writes compact binary packs plus a few JSON indexes. Features that span many cells (large lakes, forests) are stored once and referenced.
 
