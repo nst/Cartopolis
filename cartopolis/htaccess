@@ -1,0 +1,46 @@
+# Cartopolis — static client-side map (Apache; nginx admins: see
+# nginx-example.conf instead. A "server: nginx" header may just be a
+# front proxy — if the ETag looks like "size-mtime", Apache is behind it
+# and this file applies.)
+#
+# Shipped as "htaccess" so file transfers can't silently skip the
+# dotfile — RENAME IT TO ".htaccess" ON THE SERVER to activate it.
+#
+# Data files are immutable per bake: the page appends ?v=<bakeId> to every
+# data fetch, so far-future caching is safe and re-bakes never collide
+# with stale browser copies. The entry points (html, js) must revalidate,
+# or a redeploy would leave visitors on a mixed version.
+
+Options -Indexes
+
+<IfModule mod_headers.c>
+  # entry points: always revalidate (cheap 304s via ETag)
+  <FilesMatch "\.(html|js)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+  # baked data: packs, ?v-versioned JSON indexes (+ .gz siblings), icons
+  <FilesMatch "\.(pack|bin|json|gif|ico)$|\.json\.gz$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+</IfModule>
+
+# bake.py ships pre-compressed .json.gz siblings; hand them out as-is
+# instead of recompressing megabytes per cold visitor
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTP:Accept-Encoding} gzip
+  RewriteCond %{REQUEST_FILENAME}.gz -f
+  RewriteRule ^(.+\.json)$ $1.gz [T=application/json,L]
+</IfModule>
+<IfModule mod_headers.c>
+  <FilesMatch "\.json\.gz$">
+    Header set Content-Encoding gzip
+    Header append Vary Accept-Encoding
+  </FilesMatch>
+</IfModule>
+
+<IfModule mod_deflate.c>
+  # dynamic fallback for the small text entry points; the binary packs
+  # are already dense, so only text types are worth it
+  AddOutputFilterByType DEFLATE text/html application/javascript
+</IfModule>
