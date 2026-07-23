@@ -81,11 +81,11 @@ body.fullmode { margin: 6px; }
 <button data-p="-1,0" aria-label="Pan west">&larr;</button><img id="map" src="" width="350" height="410" alt="map"><button data-p="1,0" aria-label="Pan east">&rarr;</button>
 <button data-p="-1,-1" aria-label="Pan southwest">&#8601;</button><button data-p="0,-1" aria-label="Pan south">&darr;</button><button data-p="1,-1" aria-label="Pan southeast">&#8600;</button>
 </div>
-<div class="ladder">Street
-<button id="zin" aria-label="Zoom in">+</button>
-<div id="lcells"></div>
+<div class="ladder">Country
 <button id="zout" aria-label="Zoom out">&minus;</button>
-Country</div>
+<div id="lcells"></div>
+<button id="zin" aria-label="Zoom in">+</button>
+Street</div>
 </div>
 <div id="printnote">Cartopolis &mdash; Map data &copy; OpenStreetMap contributors</div>
 <div id="where">loading&hellip;</div>
@@ -582,11 +582,11 @@ function mapPixel(clientX, clientY) {   // event position -> pane pixel
           (clientY - r.top) * CFG.h / r.height];
 }
 
-// the zoom ladder under the map: one cell per level, finest on the left
+// the zoom ladder under the map: one cell per level, coarsest on the left
 const lcells = [];
 {
   const box = document.getElementById("lcells");
-  for (let k = CFG.zooms.length - 1; k >= 0; k--) {
+  for (let k = 0; k < CFG.zooms.length; k++) {
     const c = document.createElement("div");
     c.className = "cell";
     c.title = `zoom level ${k + 1}`;
