@@ -289,6 +289,10 @@ def main():
                     help="minlon,minlat,maxlon,maxlat baked region")
     ap.add_argument("--center", required=True, help="lat,lon start view")
     ap.add_argument("--outdir", default="cartopolis")
+    ap.add_argument("--name", default="",
+                    help="human name of the baked region (e.g. Switzerland); "
+                         "shown when a search misses so users learn the "
+                         "coverage area")
     ap.add_argument("--suffix", default="",
                     help="variant suffix for every baked artifact (e.g. "
                          "_mini -> packs_mini/, config_mini.js, ...); "
@@ -761,6 +765,8 @@ def main():
         "notes": list(cartopolis.NOTES),
         "zooms": [[z, cartopolis.SCALES[z]] for z in ZOOMS],
     }
+    if args.name:
+        cfg["regionName"] = args.name
     # gazetteer: places and streets for the client search box (no house
     # numbers) — sid -> kind (place rank 0-3, 4 = street) + a location.
     # Streets are indexed once per (name, nearest place), so "Rue de la

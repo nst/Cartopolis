@@ -744,7 +744,10 @@ async function search(qraw) {
   }
   found.sort((a, b) => a.score - b.score);
   if (!found.length) {
-    msgEl.textContent = `Sorry, "${qraw.trim()}" was not found. Try again!`;
+    msgEl.textContent = CFG.regionName
+        ? `Sorry, "${qraw.trim()}" was not found — this map covers ` +
+          `${CFG.regionName} only. Try again!`
+        : `Sorry, "${qraw.trim()}" was not found. Try again!`;
     return;
   }
   // in-map hits beat out-of-map places unless only the out-of-map name is

@@ -16,7 +16,8 @@ The style is not a theme or a filter — no beige overlay, no pixelation pass. I
 pip3 install pillow shapely pyrosm
 curl -fLO https://download.geofabrik.de/europe/switzerland-latest.osm.pbf
 python3 python/bake.py --pbf switzerland-latest.osm.pbf \
-    --bbox 5.9,45.8,10.5,47.85 --center 46.8,8.2 --outdir cartopolis
+    --bbox 5.9,45.8,10.5,47.85 --center 46.8,8.2 \
+    --name Switzerland --outdir cartopolis
 cd cartopolis && python3 -m http.server 8098     # fetch() needs http://
 ```
 
