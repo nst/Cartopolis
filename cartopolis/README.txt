@@ -32,13 +32,20 @@ look like "size-mtime", Apache is behind it and .htaccess applies.
 Range requests for the packs work out of the box on both.
 
 Committed sources:
-  index.html          the page (pan/zoom/click-to-recenter/keyboard/touch,
-                      search with a match list, Normal/Full Screen sizes,
-                      a Map/Aerial Photo toggle (current swisstopo
-                      WMTS imagery, chrome composited on top, PNG export),
-                      GIF export, print; poster export via the Export
-                      Poster prompt or &w=/&h= URL params, up to 4000
-                      per side, saved at 2x)
+  index.html          the page (smooth drag-to-pan with inertia over a
+                      world-aligned tile cache, discrete zoom levels,
+                      click-to-recenter/keyboard/touch, search with a
+                      match list, Normal/Full Screen sizes, a Map/Aerial
+                      Photo toggle (current swisstopo WMTS imagery,
+                      chrome composited on top, PNG export), GIF export,
+                      print; poster export via the Export Poster prompt
+                      or &w=/&h= URL params, up to 4000 per side, saved
+                      at 2x; posters over ~3 MP render classically as
+                      one pane)
+  classic.html        the previous navigation (discrete pane steps,
+                      arrows, a fresh GIF per pane), same renderer and
+                      data; each edition links to the other at the
+                      current view
   raster.js           pixel-exact JS port of Pillow's aliased rasterizer
   client.js           pack/chunk reader, painter's order, labels, chrome
   gifenc.js           GIF89a encoder (216-color web-safe, no dithering)

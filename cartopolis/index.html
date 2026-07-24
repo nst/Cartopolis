@@ -14,6 +14,10 @@ var COMMON_FETCH = fetch("labels_common.json" + V);
 var STRINGS_FETCH = fetch("strings.json" + V);
 </script>
 <style>
+/* horizontal page chrome around the pane: 2*(16 body margin + 2 frame
+   border + 4 frame padding); the script reads it for its pane-size
+   formulas, so this is the only place the value lives */
+:root { --chrome: 44px; }
 body { margin: 16px; display: flex; flex-direction: column; align-items: center;
        font: 11px Arial, Helvetica, sans-serif; background: #fff; color: #000; }
 .banner { background: #003399; color: #fff; padding: 3px 8px;
@@ -26,14 +30,9 @@ body { margin: 16px; display: flex; flex-direction: column; align-items: center;
 .ladder .cell { width: 18px; height: 13px; background: #6699CC;
                 border: 1px solid #336; cursor: pointer; }
 .ladder .cell.cur { background: #CC0000; }
-.frame { background: #ccc; border: 2px outset #eee; padding: 4px;
-         display: grid; grid-template-columns: auto auto auto; gap: 3px;
-         justify-items: center; align-items: center; }
+.frame { background: #ccc; border: 2px outset #eee; padding: 4px; }
 #map { border: 1px solid #000; display: block; height: auto;
-       /* 114 = 2*(16 body margin + 2 frame border + 4 frame padding
-          + 3 grid gap + 32 touch pan button); keep equal to the phone
-          pane-size formula in the script below */
-       max-width: calc(100vw - 114px); touch-action: none;
+       max-width: calc(100vw - var(--chrome)); touch-action: none;
        cursor: crosshair; image-rendering: pixelated;
        -webkit-user-select: none; user-select: none; }
 #map.busy { opacity: .45; }
@@ -57,7 +56,7 @@ body.fullmode { margin: 6px; }
   /* 16px stops iOS Safari from auto-zooming the page on focus */
   #sform input { font-size: 16px; } }
 @media print {
-  .banner, #sform, #msg, #matches, .ladder, button, #where, #sizerow,
+  .banner, #sform, #msg, #matches, .ladder, #where, #sizerow,
   .note { display: none; }
   body { margin: 0; }
   .maprow { margin: 0; }
@@ -77,9 +76,7 @@ body.fullmode { margin: 6px; }
 <div id="matches"></div>
 <div class="maprow">
 <div class="frame">
-<button data-p="-1,1" aria-label="Pan northwest">&#8598;</button><button data-p="0,1" aria-label="Pan north">&uarr;</button><button data-p="1,1" aria-label="Pan northeast">&#8599;</button>
-<button data-p="-1,0" aria-label="Pan west">&larr;</button><canvas id="map" width="700" height="820" role="img" aria-label="map"></canvas><button data-p="1,0" aria-label="Pan east">&rarr;</button>
-<button data-p="-1,-1" aria-label="Pan southwest">&#8601;</button><button data-p="0,-1" aria-label="Pan south">&darr;</button><button data-p="1,-1" aria-label="Pan southeast">&#8600;</button>
+<canvas id="map" width="700" height="820" role="img" aria-label="map"></canvas>
 </div>
 <div class="ladder">Country
 <button id="zout" aria-label="Zoom out">&minus;</button>
@@ -100,8 +97,8 @@ Street</div>
 <a id="toclassic" href="classic.html">Classic Edition</a> &middot;
 <a href="https://seriot.ch/drawing/cartopolis/">Blog Post</a></p>
 <p class="note help">
-<b>Usage:</b> Drag the map to pan (the arrows, arrow keys and swipes still
-work); click the map to re-center; double-click (or double-tap) to zoom in;
+<b>Usage:</b> Drag the map to pan (the arrow keys work too);
+click the map to re-center; double-click (or double-tap) to zoom in;
 zoom with + and &minus;, PageUp/PageDown, the mouse wheel or a two-finger
 tap; search finds places and streets<br>
 <b>Posters:</b> Export Poster re-renders the map at up to 4000&times;4000
@@ -269,11 +266,14 @@ const URLP = new URLSearchParams(location.search);
 const MPP0 = CFG.zooms.map(z => z[1]);   // baked scales, before any &mpp=
 let MODE = URLP.get("aerial") === "1" ? "aerial" : "map";
 const FULL = URLP.get("full") === "1";
-// pane size that fills the window, minus the chrome: 100 ≈ 2*(6 fullmode
-// margin + 2 frame border + 4 padding + 3 gap + 32 pan button); 160 adds
-// the ladder row and the #where/#sizerow lines below the map
+// horizontal chrome around the pane, defined once as --chrome in the CSS
+const CHROME = parseFloat(
+    getComputedStyle(document.documentElement).getPropertyValue("--chrome"));
+// pane size that fills the window: fullmode swaps the 16 px body margin
+// for 6, and 6 px of slack absorbs scrollbars and rounding; 160 adds the
+// ladder row and the #where/#sizerow lines below the map
 function fullSize() {
-  return [Math.max(280, Math.min(1600, innerWidth - 100)),
+  return [Math.max(280, Math.min(1600, innerWidth - (CHROME - 2*(16-6)) - 6)),
           Math.max(280, Math.min(1600, innerHeight - 160))];
 }
 // display sizes: config stays at the canonical parity pane (350x410);
@@ -301,15 +301,16 @@ function fitCanvas() {   // 2x backing store, displayed at 1x CSS pixels
     if (ph) CFG.h = Math.max(64, Math.min(4000, ph));
   } else {
     if (matchMedia("(max-width: 600px)").matches) {
-      // phones: render at the size that will display 1:1, so the bitmap
-      // labels stay crisp instead of being downscaled; 114 must equal
-      // #map's max-width calc() in the CSS (derivation there)
-      CFG.w = Math.max(280, Math.min(520, innerWidth - 114));
+      // phones: render at the size that #map's max-width clamp will
+      // display 1:1, so the bitmap labels stay crisp instead of being
+      // downscaled
+      CFG.w = Math.max(280, Math.min(520, innerWidth - CHROME));
       CFG.h = Math.max(380, Math.min(660, Math.round(innerHeight * 0.62)));
     } else {
       // desktop: the classic pane, shrunk once at load if the window
-      // can't show it 1:1 (CSS downscaling would blur the pixels)
-      CFG.w = Math.max(280, Math.min(SIZE_NORMAL[0], innerWidth - 150));
+      // can't show it 1:1 (CSS downscaling would blur the pixels);
+      // 56 px of breathing room beyond the chrome
+      CFG.w = Math.max(280, Math.min(SIZE_NORMAL[0], innerWidth - CHROME - 56));
       CFG.h = Math.max(380, Math.min(SIZE_NORMAL[1], innerHeight - 220));
     }
   }
@@ -989,9 +990,6 @@ function updateLadder() {
   lcells.forEach((c, k) => c.classList.toggle("cur", k === ZI));
 }
 updateLadder();
-for (const b of document.querySelectorAll("button[data-p]")) {
-  b.addEventListener("click", () => pan(...b.dataset.p.split(",").map(Number)));
-}
 function setMode(m) {
   if (MODE === m) return;
   MODE = m;
