@@ -262,14 +262,16 @@ const FULL = URLP.get("full") === "1";
 // horizontal chrome around the pane, defined once as --chrome in the CSS
 const CHROME = parseFloat(
     getComputedStyle(document.documentElement).getPropertyValue("--chrome"));
-// fullmode chrome: --chrome with the 16 px body margin swapped for 6 on
-// both sides, plus 6 px of slack for scrollbars and rounding
-const FULL_CHROME = CHROME - 2 * (16 - 6) + 6;
-// pane size that fills the window; 125 covers the search form, links
-// row and ladder above the map — nothing sits below it
+// fullmode horizontal chrome: 2*(6 body.fullmode margin + 1 canvas
+// border), plus 6 px of slack for scrollbars and rounding
+const FULL_CHROME = 2 * (6 + 1) + 6;
+// pane size that fills the window: the height of the chrome above the
+// pane is measured, not accounted for; 18 covers the canvas border, the
+// maprow and body bottom margins, and a little slack
 function fullSize() {
+  const top = map.getBoundingClientRect().top + scrollY;
   return [Math.max(280, Math.min(1600, innerWidth - FULL_CHROME)),
-          Math.max(280, Math.min(1600, innerHeight - 125))];
+          Math.max(280, Math.min(1600, innerHeight - top - 18))];
 }
 // display sizes: config stays at the canonical parity pane (350x410);
 // the page picks a comfortable default per device
@@ -308,7 +310,9 @@ function fitCanvas() {   // 2x backing store, displayed at 1x CSS pixels
     } else {
       // desktop: the classic pane, shrunk once at load if the window
       // can't show it 1:1 (CSS downscaling would blur the pixels);
-      // 56 px of breathing room beyond the chrome
+      // 56 px of breathing room beyond the chrome, and 220 is the
+      // banner + search + links + ladder above the pane plus ~80 px
+      // of the same breathing room
       CFG.w = Math.max(280, Math.min(SIZE_NORMAL[0], innerWidth - CHROME - 56));
       CFG.h = Math.max(380, Math.min(SIZE_NORMAL[1], innerHeight - 220));
     }
