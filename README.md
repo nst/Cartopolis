@@ -23,8 +23,6 @@ cd cartopolis && python3 -m http.server 8098     # fetch() needs http://
 
 Upload the `cartopolis/` folder to any static host. You get smooth drag-to-pan with inertia (the 2005 slippy-map trick applied to 1999 cartography — pre-rendered aliased tiles translated by whole pixels, labels re-placed when the map settles), discrete zoom levels, search (places and streets with per-town disambiguation), click-to-recenter, full-screen, an Aerial Photo view (current swisstopo imagery, saved as PNG), and "Save as GIF" — a real GIF89a from the project's own encoder, not a canvas screenshot.
 
-Prefer the full period experience? `classic.html` is the same map with the original navigation — discrete pane steps, arrows, a fresh GIF per pane — sharing the same renderer and data; each edition links to the other at the current view.
-
 A whole-Switzerland bake takes roughly 15 minutes and produces about 500 MB of packs; a Lac Léman arc is ~46 MB. For production hosting (immutable caching, pre-compressed indexes, Range requests), see `cartopolis/README.txt` and the committed `htaccess` / `nginx-example.conf`.
 
 **Posters:** add `&w=4000&h=3000` (max 4000 per side) to any map URL. The saved GIF is twice the requested pane: an 8000×6000 poster, still web-safe.
@@ -39,7 +37,7 @@ The compiler streams the extract one 0.25° cell at a time, quantizes every coor
 
 - `raster.js` draws every primitive without antialiasing. Coordinates round on a world-aligned pixel grid and features rasterize anchored to their own first vertex, so the same feature lands on identical pixels in every view — rendering is translation-invariant.
 - `client.js` fetches packs (preferring HTTP Range requests), renders world-aligned 256 px geometry tiles in painter's order, places labels from a pre-baked glyph atlas over the settled viewport, and draws the chrome.
-- `index.html` holds the camera: dragging just re-blits cached tiles at integer offsets (no rendering per frame); when motion stops, labels and chrome re-flow. Posters over ~3 MP render classically as one pane.
+- `index.html` holds the camera: dragging just re-blits cached tiles at integer offsets (no rendering per frame); when motion stops, labels and chrome re-flow. Posters over ~3 MP render as one pane.
 - `gifenc.js` LZW-encodes the indexed pixels into a web-safe-palette GIF89a when saving.
 
 Labels are typeset from bit-packed glyph atlases produced at bake time. No system fonts, no antialiasing, no kerning. The same atlases define the collision boxes, so the layout is deterministic.

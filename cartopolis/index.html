@@ -45,7 +45,7 @@ button { width: 24px; height: 24px; padding: 0; }
 #matches { margin: 4px 0; max-width: 640px; text-align: center; }
 #printnote { display: none; }
 /* Full Screen size: the pane fills the window; only the frame, the
-   ladder, the coordinates line and the size links stay */
+   ladder, the coordinates line and the size/view/save links stay */
 body.fullmode { margin: 6px; }
 .fullmode .banner, .fullmode #sform, .fullmode #matches,
 .fullmode .note { display: none; }
@@ -87,14 +87,13 @@ Street</div>
 <div id="printnote">Cartopolis &mdash; Map data &copy; OpenStreetMap contributors</div>
 <div id="where">loading&hellip;</div>
 <div id="sizerow">Map size:
-<a id="szn" href="">Normal</a> &middot;
+<a id="szn" href="">Normal</a> |
 <a id="szf" href="">Full Screen</a> &nbsp;&nbsp; View:
-<a id="vmap" href="">Map</a> &middot;
-<a id="vaer" href="">Aerial Photo</a></div>
-<p class="note"><a id="dlgif" href="#">Save as GIF</a> &middot;
-<a id="poster" href="">Export Poster&hellip;</a> &middot;
-<a id="permalink" href="">Link to this Map</a> &middot;
-<a id="toclassic" href="classic.html">Classic Edition</a> &middot;
+<a id="vmap" href="">Map</a> |
+<a id="vaer" href="">Aerial Photo</a> &nbsp;&nbsp;
+<a id="dlgif" href="#">Save as GIF</a></div>
+<p class="note"><a id="poster" href="">Export Poster&hellip;</a> |
+<a id="permalink" href="">Link to this Map</a> |
 <a href="https://seriot.ch/drawing/cartopolis/">Blog Post</a></p>
 <p class="note help">
 <b>Usage:</b> Drag the map to pan (the arrow keys work too);
@@ -899,7 +898,7 @@ function updateUI() {
   const ns = lat >= 0 ? "N" : "S", ew = lon >= 0 ? "E" : "W";
   where.textContent =
       `Center: ${Math.abs(lat).toFixed(3)}°${ns}, ` +
-      `${Math.abs(lon).toFixed(3)}°${ew} · ` +
+      `${Math.abs(lon).toFixed(3)}°${ew} | ` +
       `zoom level ${ZI + 1} of ${CFG.zooms.length}`;
   map.setAttribute("aria-label",
       (MODE === "aerial" ? "Aerial photo. " : "Street map. ") +
@@ -925,7 +924,6 @@ function updateUI() {
     link += `&w=${CFG.w}&h=${CFG.h}`;
   }
   document.getElementById("permalink").href = link;
-  document.getElementById("toclassic").href = "classic.html" + link;
   try {   // keep the address bar sharable: reload/back preserve the view
     if (location.search !== link) history.replaceState(null, "", link);
   } catch (e) { /* file:// etc. */ }
@@ -1157,7 +1155,7 @@ async function search(qraw) {
   matchesBox.appendChild(cur);
   if (alts.length) {
     matchesBox.appendChild(
-        document.createTextNode(" · We also found: "));
+        document.createTextNode(" | We also found: "));
     alts.forEach((m, i) => {
       if (i) matchesBox.appendChild(document.createTextNode(", "));
       const a = document.createElement("a");
