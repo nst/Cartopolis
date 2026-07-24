@@ -21,7 +21,9 @@ python3 python/bake.py --pbf switzerland-latest.osm.pbf \
 cd cartopolis && python3 -m http.server 8098     # fetch() needs http://
 ```
 
-Upload the `cartopolis/` folder to any static host. You get pan, zoom, search (places and streets with per-town disambiguation), click-to-recenter, full-screen, an Aerial Photo view (current swisstopo imagery, saved as PNG), and "Save as GIF" — a real GIF89a from the project's own encoder, not a canvas screenshot.
+Upload the `cartopolis/` folder to any static host. You get smooth drag-to-pan with inertia (the 2005 slippy-map trick applied to 1999 cartography — pre-rendered aliased tiles translated by whole pixels, labels re-placed when the map settles), discrete zoom levels, search (places and streets with per-town disambiguation), click-to-recenter, full-screen, an Aerial Photo view (current swisstopo imagery, saved as PNG), and "Save as GIF" — a real GIF89a from the project's own encoder, not a canvas screenshot.
+
+Prefer the full period experience? `classic.html` is the same map with the original navigation — discrete pane steps, arrows, a fresh GIF per pane — sharing the same renderer and data; each edition links to the other at the current view.
 
 A whole-Switzerland bake takes roughly 15 minutes and produces about 500 MB of packs; a Lac Léman arc is ~46 MB. For production hosting (immutable caching, pre-compressed indexes, Range requests), see `cartopolis/README.txt` and the committed `htaccess` / `nginx-example.conf`.
 
@@ -35,9 +37,10 @@ A whole-Switzerland bake takes roughly 15 minutes and produces about 500 MB of p
 
 The compiler streams the extract one 0.25° cell at a time, quantizes every coordinate to a canonical 0.25 m grid (identical in Python and JavaScript), simplifies geometry per zoom level, and writes compact binary packs plus a few JSON indexes. Features that span many cells (large lakes, forests) are stored once and referenced.
 
-- `raster.js` draws every primitive without antialiasing.
-- `client.js` fetches packs (preferring HTTP Range requests), assembles the pane in painter's order, places labels from a pre-baked glyph atlas, and draws the chrome.
-- `gifenc.js` LZW-encodes the indexed pixels into a web-safe-palette GIF89a.
+- `raster.js` draws every primitive without antialiasing. Coordinates round on a world-aligned pixel grid and features rasterize anchored to their own first vertex, so the same feature lands on identical pixels in every view — rendering is translation-invariant.
+- `client.js` fetches packs (preferring HTTP Range requests), renders world-aligned 256 px geometry tiles in painter's order, places labels from a pre-baked glyph atlas over the settled viewport, and draws the chrome.
+- `index.html` holds the camera: dragging just re-blits cached tiles at integer offsets (no rendering per frame); when motion stops, labels and chrome re-flow. Posters over ~3 MP render classically as one pane.
+- `gifenc.js` LZW-encodes the indexed pixels into a web-safe-palette GIF89a when saving.
 
 Labels are typeset from bit-packed glyph atlases produced at bake time. No system fonts, no antialiasing, no kerning. The same atlases define the collision boxes, so the layout is deterministic.
 
@@ -59,7 +62,7 @@ Tests are hermetic:
 python3 -m pytest python/tests -q
 ```
 
-The main test renders a committed Bern fixture with the committed JavaScript sources and asserts byte-identical GIFs against golden files. After an intentional visual change, regenerate the goldens with `python3 python/tests/make_goldens.py` and eyeball the diffs before committing.
+The main test renders a committed Bern fixture with the committed JavaScript sources and asserts byte-identical GIFs against golden files; a second one composes each pane from independently rendered tiles and asserts the result is byte-identical to the directly rendered pane (the invariance the tile cache is built on). After an intentional visual change, regenerate the goldens with `python3 python/tests/make_goldens.py` and eyeball the diffs before committing.
 
 ## Limitations & attribution
 

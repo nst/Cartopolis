@@ -1,0 +1,840 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cartopolis Classic</title>
+<link rel="shortcut icon" href="favicon.ico">
+<script src="config.js"></script>
+<script>
+// kick off the label data before the page even parses the body: fonts and
+// sprites (small, needed to draw any label) and the string pool (big)
+var V = "?v=" + (CFG.bakeId || "");
+var COMMON_FETCH = fetch("labels_common.json" + V);
+var STRINGS_FETCH = fetch("strings.json" + V);
+</script>
+<style>
+body { margin: 16px; display: flex; flex-direction: column; align-items: center;
+       font: 11px Arial, Helvetica, sans-serif; background: #fff; color: #000; }
+.banner { background: #003399; color: #fff; padding: 3px 8px;
+          font-size: 15px; font-weight: bold; }
+.banner small { font-size: 10px; font-weight: normal; }
+.maprow { display: flex; flex-direction: column; align-items: center;
+          gap: 6px; margin: 12px 0 8px; }
+.ladder { display: flex; align-items: center; gap: 3px; font-size: 9px; }
+#lcells { display: flex; gap: 1px; }
+.ladder .cell { width: 18px; height: 13px; background: #6699CC;
+                border: 1px solid #336; cursor: pointer; }
+.ladder .cell.cur { background: #CC0000; }
+.frame { background: #ccc; border: 2px outset #eee; padding: 4px;
+         display: grid; grid-template-columns: auto auto auto; gap: 3px;
+         justify-items: center; align-items: center; }
+#map { border: 1px solid #000; display: block; height: auto;
+       /* 114 = 2*(16 body margin + 2 frame border + 4 frame padding
+          + 3 grid gap + 32 touch pan button); keep equal to the phone
+          pane-size formula in the script below */
+       max-width: calc(100vw - 114px); touch-action: none;
+       cursor: crosshair; image-rendering: pixelated;
+       -webkit-user-select: none; user-select: none; }
+#map.busy { opacity: .45; }
+#map.photo { image-rendering: auto; }
+button { width: 24px; height: 24px; padding: 0; }
+#sform { margin: 10px 0 0; white-space: nowrap; }
+#msg { font-weight: bold; margin: 4px 0; }
+.note { text-align: center; line-height: 1.6; }
+.help { max-width: 640px; text-align: left; }
+#matches { margin: 4px 0; max-width: 640px; text-align: center; }
+#printnote { display: none; }
+/* Full Screen size: the pane fills the window; only the frame, the
+   ladder, the coordinates line and the size links stay */
+body.fullmode { margin: 6px; }
+.fullmode .banner, .fullmode #sform, .fullmode #matches,
+.fullmode .note { display: none; }
+.fullmode .maprow { margin: 4px 0; }
+.fullmode #map { max-width: none; }
+@media (pointer: coarse) { button { width: 32px; height: 32px; }
+  .ladder .cell { width: 24px; height: 18px; }
+  /* 16px stops iOS Safari from auto-zooming the page on focus */
+  #sform input { font-size: 16px; } }
+@media print {
+  .banner, #sform, #msg, #matches, .ladder, button, #where, #sizerow,
+  .note { display: none; }
+  body { margin: 0; }
+  .maprow { margin: 0; }
+  .frame { border: none; background: none; padding: 0; }
+  #printnote { display: block; text-align: center; margin-top: 6px; }
+}
+</style>
+</head>
+<body>
+<div class="banner">Cartopolis <small>OpenStreetMap rendered like it's 1999. Navigated like it, too.</small></div>
+<form id="sform">
+<b>Find a place:</b>
+<input id="q" size="18">
+<input type="submit" value="Search">
+</form>
+<div id="msg"></div>
+<div id="matches"></div>
+<div class="maprow">
+<div class="frame">
+<button data-p="-1,1" aria-label="Pan northwest">&#8598;</button><button data-p="0,1" aria-label="Pan north">&uarr;</button><button data-p="1,1" aria-label="Pan northeast">&#8599;</button>
+<button data-p="-1,0" aria-label="Pan west">&larr;</button><img id="map" src="" width="350" height="410" alt="map"><button data-p="1,0" aria-label="Pan east">&rarr;</button>
+<button data-p="-1,-1" aria-label="Pan southwest">&#8601;</button><button data-p="0,-1" aria-label="Pan south">&darr;</button><button data-p="1,-1" aria-label="Pan southeast">&#8600;</button>
+</div>
+<div class="ladder">Country
+<button id="zout" aria-label="Zoom out">&minus;</button>
+<div id="lcells"></div>
+<button id="zin" aria-label="Zoom in">+</button>
+Street</div>
+</div>
+<div id="printnote">Cartopolis &mdash; Map data &copy; OpenStreetMap contributors</div>
+<div id="where">loading&hellip;</div>
+<div id="sizerow">Map size:
+<a id="szn" href="">Normal</a> &middot;
+<a id="szf" href="">Full Screen</a> &nbsp;&nbsp; View:
+<a id="vmap" href="">Map</a> &middot;
+<a id="vaer" href="">Aerial Photo</a></div>
+<p class="note"><a id="dlgif" download="cartopolis.gif">Save as GIF</a> &middot;
+<a id="poster" href="">Export Poster&hellip;</a> &middot;
+<a id="permalink" href="">Link to this Map</a> &middot;
+<a id="tosmooth" href="index.html">Smooth Pan Edition</a> &middot;
+<a href="https://seriot.ch/drawing/cartopolis/">Blog Post</a></p>
+<p class="note help">
+<b>Usage:</b> Click the map to re-center; double-click (or double-tap) to zoom in; pan
+with the arrows (or arrow keys, or a swipe); zoom with + and &minus;,
+PageUp/PageDown, the mouse wheel or a two-finger tap; search finds places
+and streets<br>
+<b>Posters:</b> Export Poster re-renders the map at up to 4000&times;4000
+(or add <code>&amp;w=</code>/<code>&amp;h=</code> to the address &mdash;
+try <a href="?lat=46.52000&amp;lon=6.63200&amp;z=11&amp;w=4000&amp;h=4000">Lausanne
+at 4000&times;4000, maximum zoom</a>), and
+Save as GIF downloads it at twice the pane: a real 8000&times;8000 GIF<br>
+<b>Technology:</b> Map panes are drawn on the fly from raw OSM vectors and encoded as
+216-color GIFs in your browser.<br>
+<b>Credits:</b> Aerial Photo shows current swisstopo imagery.
+&copy;2026 Cartopolis.
+Map data &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.<br>
+Best viewed in Netscape Navigator 4.</p>
+<script src="raster.js"></script>
+<script src="gifenc.js"></script>
+<script src="client.js"></script>
+<script>
+const map = document.getElementById("map");
+const where = document.getElementById("where");
+const msgEl = document.getElementById("msg");
+const matchesBox = document.getElementById("matches");
+let I = 0, J = 0;
+let ZI = CFG.zooms.findIndex(z => z[0] === 6);
+const cache = new Map();
+let COMMON = null;
+// panes render as soon as their vectors arrive; labels appear when both
+// halves are in
+const commonReady = Promise.all([
+  COMMON_FETCH.then(r => r.json()),
+  STRINGS_FETCH.then(r => r.json()),
+]).then(([fonts, sp]) => {
+  COMMON = {...fonts, strings: sp.strings};
+}).catch(() => {
+  if (location.protocol !== "file:") {
+    msgEl.textContent = "Failed to load map data — reload the page.";
+  }
+});
+if (location.protocol === "file:") {
+  // browsers block fetch() on file:// pages, and everything here is
+  // fetched — point at the one-liner that serves this folder
+  msgEl.innerHTML = "This page can't load its map data when opened " +
+      "straight from the Finder (browsers block fetch() on file://). " +
+      "In Terminal, run <code>python3 -m http.server 8098</code> inside " +
+      "this folder, then open " +
+      '<a href="http://localhost:8098/">http://localhost:8098/</a>.';
+}
+let GAZ = null, star = null;
+
+// --- data loading: chunks live inside pack files, one Range request per
+// chunk -------------------------------------------------------------------
+let loadFailures = 0;             // network trouble during the current pane
+
+const tocs = new Map();           // pack name -> Promise of TOC (null = 404)
+function loadTOC(p) {
+  if (!tocs.has(p.name)) {
+    const pr = (async () => {
+      const bytes = 8 + p.nslots * 8;
+      const resp = await fetch(`packs/${p.name}` + V,
+          {headers: {Range: `bytes=0-${bytes - 1}`}});
+      if (resp.status === 404) return null;         // empty map area
+      if (!resp.ok) throw new Error("toc " + resp.status);
+      const u8 = new Uint8Array(await resp.arrayBuffer());
+      // a server without Range support sends the whole pack; keep it and
+      // slice every chunk locally
+      return {toc: u8, full: resp.status === 200 ? u8 : null};
+    })();
+    pr.catch(() => tocs.delete(p.name));            // transient: retry later
+    tocs.set(p.name, pr);
+  }
+  return tocs.get(p.name);
+}
+
+async function packBytes(p) {     // one chunk's raw bytes, null if absent
+  const t = await loadTOC(p);
+  if (!t) return null;
+  const [off, len] = packEntry(t.toc, p.slot);
+  if (!len) return null;
+  if (t.full) return t.full.subarray(off, off + len);
+  const resp = await fetch(`packs/${p.name}` + V,
+      {headers: {Range: `bytes=${off}-${off + len - 1}`}});
+  if (!resp.ok) throw new Error("range " + resp.status);
+  const u8 = new Uint8Array(await resp.arrayBuffer());
+  return resp.status === 200 ? u8.subarray(off, off + len) : u8;
+}
+
+async function loadBig(zoom, n) {       // one shared big feature, cached
+  const name = `big_${CFG.tierFile[zoom]}_${n}`;
+  if (cache.has(name)) return cache.get(name);
+  let bf = null;
+  try {
+    const buf = await packBytes(bigPackOf(CFG.tierFile[zoom], n));
+    if (buf) bf = parseBigFeature(CFG, buf);
+  } catch (e) {
+    loadFailures++;                     // don't cache: retry can succeed
+    return null;
+  }
+  cache.set(name, bf);
+  return bf;
+}
+
+const CACHE_MAX = 400;                  // parsed chunks kept in memory
+async function loadChunk(f) {
+  if (cache.has(f.name)) {                // LRU refresh
+    const v = cache.get(f.name);
+    cache.delete(f.name);
+    cache.set(f.name, v);
+    return v;
+  }
+  let data = {};
+  try {
+    const buf = await packBytes(packOf(f));
+    if (buf) {
+      data = f.kind === "road"
+          ? parseRoadChunk(CFG, buf, f.gx, f.gy, f.cell)
+          : parseTierChunk(CFG, buf, f.gx, f.gy, f.cell);
+    }
+  } catch (e) {
+    loadFailures++;                     // don't cache: retry can succeed
+    return data;
+  }
+  if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
+  cache.set(f.name, data);
+  return data;
+}
+
+let mapURL = null;
+function displayBlob(blob, ext) {
+  // Blob URL, not base64 data: — a poster-size image as a data URL would
+  // cost several extra copies of itself in strings
+  if (mapURL) URL.revokeObjectURL(mapURL);
+  mapURL = URL.createObjectURL(blob);
+  map.src = mapURL;
+  const dl = document.getElementById("dlgif");
+  dl.href = mapURL;
+  dl.download = "cartopolis." + ext;
+  dl.textContent = "Save as " + ext.toUpperCase();
+}
+function display(raster) {
+  const scaled = scale2x(toIndexed(raster), CFG.w, CFG.h);
+  const gif = encodeGIF(CFG.w * 2, CFG.h * 2, scaled);
+  displayBlob(new Blob([gif], {type: "image/gif"}), "gif");
+}
+
+// deep links, MapQuest-style:
+// ?lat=..&lon=..&z=..[&mpp=..][&star=lat,lon][&w=..&h=..][&full=1]
+const URLP = new URLSearchParams(location.search);
+const MPP0 = CFG.zooms.map(z => z[1]);   // baked scales, before any &mpp=
+let MODE = URLP.get("aerial") === "1" ? "aerial" : "map";
+const FULL = URLP.get("full") === "1";
+// pane size that fills the window, minus the chrome: 100 ≈ 2*(6 fullmode
+// margin + 2 frame border + 4 padding + 3 gap + 32 pan button); 160 adds
+// the ladder row and the #where/#sizerow lines below the map
+function fullSize() {
+  return [Math.max(280, Math.min(1600, innerWidth - 100)),
+          Math.max(280, Math.min(1600, innerHeight - 160))];
+}
+// display sizes: config stays at the canonical parity pane (350x410);
+// the page picks a comfortable default per device
+const SIZE_NORMAL = [520, 580];
+function mercPt(lat, lon) {
+  const R0 = 6378137;
+  return [R0 * lon * Math.PI / 180,
+          R0 * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360))];
+}
+{
+  // &w=/&h= accept poster sizes: the saved GIF is 2x the pane, so
+  // w=4000&h=3000 downloads an 8000x6000 poster
+  const pw = parseInt(URLP.get("w"), 10), ph = parseInt(URLP.get("h"), 10);
+  if (FULL) {
+    document.body.classList.add("fullmode");
+    [CFG.w, CFG.h] = fullSize();
+  } else if (pw || ph) {
+    if (pw) CFG.w = Math.max(64, Math.min(4000, pw));
+    if (ph) CFG.h = Math.max(64, Math.min(4000, ph));
+  } else {
+    if (matchMedia("(max-width: 600px)").matches) {
+      // phones: render at the size that will display 1:1, so the bitmap
+      // labels stay crisp instead of being downscaled; 114 must equal
+      // #map's max-width calc() in the CSS (derivation there)
+      CFG.w = Math.max(280, Math.min(520, innerWidth - 114));
+      CFG.h = Math.max(380, Math.min(660, Math.round(innerHeight * 0.62)));
+    } else {
+      // desktop: the classic pane, shrunk once at load if the window
+      // can't show it 1:1 (CSS downscaling would blur the pixels)
+      CFG.w = Math.max(280, Math.min(SIZE_NORMAL[0], innerWidth - 150));
+      CFG.h = Math.max(380, Math.min(SIZE_NORMAL[1], innerHeight - 220));
+    }
+  }
+  map.width = CFG.w;
+  map.height = CFG.h;
+  const pz = parseInt(URLP.get("z") || URLP.get("zoom"), 10);
+  const zi = CFG.zooms.findIndex(zz => zz[0] === pz);
+  if (zi >= 0) ZI = zi;
+  // &mpp= overrides the level's scale (Mercator meters per pixel) — for
+  // matching a historical map's exact scale; data tier and style stay z's
+  const pm = parseFloat(URLP.get("mpp"));
+  if (isFinite(pm) && pm > 0) {
+    CFG.zooms[ZI][1] = Math.max(0.1, Math.min(3200, pm));
+  }
+  const plat = parseFloat(URLP.get("lat")), plon = parseFloat(URLP.get("lon"));
+  if (isFinite(plat) && isFinite(plon)) {
+    const [mx, my] = mercPt(plat, plon);
+    const step = CFG.w * 0.6 * CFG.zooms[ZI][1];
+    I = (mx - CFG.cx) / step;         // fractional: centers are continuous
+    J = (my - CFG.cy) / step;
+  }
+  const ps = (URLP.get("star") || "").split(",").map(Number);
+  if (ps.length === 2 && ps.every(isFinite)) star = mercPt(ps[0], ps[1]);
+  clampIJ();
+}
+
+// --- Aerial Photo mode: current full-color swisstopo SWISSIMAGE tiles.
+// MapQuest offered "Aerial Photo" in 1999 backed by TerraServer; ours is
+// backed by swisstopo. The photo stays modern — only the chrome (scale
+// bar, credits, star) is composited on top, pixel-exact and aliased —
+// and the pane displays and saves as PNG (a truecolor photo can't be a
+// 216-color GIF).
+const AERIAL_URL = (z, x, y) => "https://wmts.geo.admin.ch/1.0.0/" +
+    `ch.swisstopo.swissimage/default/current/3857/${z}/${x}/${y}.jpeg`;
+const MERC_MAX = 20037508.342789244;
+const tileCache = new Map();          // url -> Promise of Image (null = miss)
+function loadTile(url) {
+  if (!tileCache.has(url)) {
+    tileCache.set(url, new Promise(res => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => res(img);
+      img.onerror = () => res(null);   // outside coverage or offline: gray
+      img.src = url;
+    }));
+  }
+  return tileCache.get(url);
+}
+async function renderAerial(view) {
+  const z = Math.max(0, Math.min(19,
+      Math.round(Math.log2(2 * MERC_MAX / 256 / view.mpp))));
+  const span = 2 * MERC_MAX / 2 ** z;            // tile edge in meters
+  const tx0 = Math.floor((view.x0 + MERC_MAX) / span);
+  const tx1 = Math.floor((view.x0 + view.w * view.mpp + MERC_MAX) / span);
+  const ty0 = Math.floor((MERC_MAX - view.y1) / span);
+  const ty1 = Math.floor((MERC_MAX - (view.y1 - view.h * view.mpp)) / span);
+  const cv = document.createElement("canvas");
+  cv.width = view.w;
+  cv.height = view.h;
+  const ctx = cv.getContext("2d");
+  ctx.fillStyle = "#999999";           // no-coverage fill
+  ctx.fillRect(0, 0, view.w, view.h);
+  const jobs = [];
+  for (let tx = tx0; tx <= tx1; tx++) {
+    for (let ty = ty0; ty <= ty1; ty++) {
+      jobs.push(loadTile(AERIAL_URL(z, tx, ty)).then(img => {
+        if (!img) return;
+        // integer edges shared with the neighbors: no seams
+        const px0 = Math.round((tx * span - MERC_MAX - view.x0) / view.mpp);
+        const px1 = Math.round(((tx + 1) * span - MERC_MAX - view.x0) / view.mpp);
+        const py0 = Math.round((view.y1 - (MERC_MAX - ty * span)) / view.mpp);
+        const py1 = Math.round((view.y1 - (MERC_MAX - (ty + 1) * span)) / view.mpp);
+        ctx.drawImage(img, px0, py0, px1 - px0, py1 - py0);
+      }));
+    }
+  }
+  await Promise.all(jobs);
+  return { cv, ctx };
+}
+function stampMarker(r, x, y, marker) {   // the red star on aerial panes
+  for (const [cname, pxs] of Object.entries(marker)) {
+    const ink = hexInk(CFG.colors[cname]);
+    for (const [dx, dy] of pxs) r.point(x + dx, y + dy, ink);
+  }
+}
+
+let seq = 0, busyTimer = 0, retryShown = false, lastHadLabels = false;
+let posterBase = "";      // current view's ?lat=&lon=&z=[&star=] link
+async function show() {
+  const my = ++seq;
+  const fail0 = loadFailures;
+  // dim the stale pane, but only once loading takes noticeable time
+  clearTimeout(busyTimer);
+  busyTimer = setTimeout(() => {
+    if (my === seq) map.classList.add("busy");
+  }, 150);
+  const [zoom, mpp] = CFG.zooms[ZI];
+  const view = paneView(CFG, I, J, mpp);
+  if (MODE === "aerial") {
+    if (!COMMON) {
+      await Promise.race([commonReady, new Promise(r => setTimeout(r, 150))]);
+    }
+    const {cv, ctx} = await renderAerial(view);
+    if (my !== seq) return;
+    if (COMMON) {
+      // draw the 1999 chrome (and the star) into a sentinel-filled
+      // raster, then composite its pixels over the photo
+      const SENT = 0x010203;
+      const cr = new Raster(view.w, view.h);
+      cr.fill(SENT);
+      chromePass({...CFG, notes: CFG.notes.concat("(C)swisstopo")},
+                 view, cr, COMMON);
+      if (star) {
+        stampMarker(cr, rint((star[0] - view.x0) / view.mpp),
+                    rint((view.y1 - star[1]) / view.mpp),
+                    COMMON.markers.star);
+      }
+      const id = ctx.getImageData(0, 0, view.w, view.h);
+      for (let i = 0; i < cr.px.length; i++) {
+        const v = cr.px[i];
+        if (v !== SENT) {
+          const o = i * 4;
+          id.data[o] = (v >> 16) & 255;
+          id.data[o + 1] = (v >> 8) & 255;
+          id.data[o + 2] = v & 255;
+          id.data[o + 3] = 255;
+        }
+      }
+      ctx.putImageData(id, 0, 0);
+    }
+    const blob = await new Promise(res => cv.toBlob(res, "image/png"));
+    if (my !== seq) return;
+    displayBlob(blob, "png");
+  } else {
+    const files = filesFor(CFG, view, zoom);
+    const roadFiles = files.filter(f => f.kind === "road");
+    const tierFiles = files.filter(f => f.kind === "tier");
+    const roadDatas = await Promise.all(roadFiles.map(loadChunk));
+    const tierDatas = await Promise.all(tierFiles.map(loadChunk));
+    // wait a beat for the label data so a warm cache never flashes an
+    // unlabeled pane, then render with whatever is there — the commonReady
+    // hook below repaints once the labels land
+    if (!COMMON) {
+      await Promise.race([commonReady, new Promise(r => setTimeout(r, 150))]);
+    }
+    const refIds = new Set();
+    for (const d of tierDatas) for (const n of d.refs || []) refIds.add(n);
+    if (refIds.size) {
+      const extra = {};
+      await Promise.all([...refIds].map(n => loadBig(zoom, n).then(bf => {
+        if (bf) (extra[bf.key] = extra[bf.key] || []).push(bf.row);
+      })));
+      if (my !== seq) return;
+      tierDatas.push(extra);
+    }
+    if (my !== seq) return;
+    display(renderPane(CFG, view, roadDatas, tierDatas, COMMON, star));
+  }
+  lastHadLabels = !!COMMON;
+  map.classList.toggle("photo", MODE === "aerial");
+  clearTimeout(busyTimer);
+  map.classList.remove("busy");
+  if (loadFailures > fail0) {
+    retryShown = true;
+    msgEl.innerHTML = "Some map data failed to load — " +
+        '<a href="#" id="retry">retry</a>';
+    document.getElementById("retry").addEventListener("click", e => {
+      e.preventDefault();
+      show();
+    });
+  } else if (retryShown) {
+    retryShown = false;
+    msgEl.textContent = "";
+  }
+  clearTimeout(prefetchTimer);
+  if (MODE === "map") {
+    prefetchTimer = setTimeout(() => prefetchNeighbors(my), 400);
+  }
+  const R = 6378137;
+  const lon = (CFG.cx + I * CFG.w * 0.6 * mpp) / R * 180 / Math.PI;
+  const lat = (2 * Math.atan(Math.exp((CFG.cy + J * CFG.w * 0.6 * mpp) / R)) -
+               Math.PI / 2) * 180 / Math.PI;
+  const ns = lat >= 0 ? "N" : "S", ew = lon >= 0 ? "E" : "W";
+  where.textContent =
+      `Center: ${Math.abs(lat).toFixed(3)}°${ns}, ` +
+      `${Math.abs(lon).toFixed(3)}°${ew} · ` +
+      `zoom level ${ZI + 1} of ${CFG.zooms.length}`;
+  map.alt = (MODE === "aerial" ? "Aerial photo. " : "Street map. ") +
+      where.textContent;
+  let base = `?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}&z=${zoom}`;
+  if (mpp !== MPP0[ZI]) base += `&mpp=${mpp}`;
+  if (star) {
+    const slon = star[0] / R * 180 / Math.PI;
+    const slat = (2 * Math.atan(Math.exp(star[1] / R)) - Math.PI / 2) *
+        180 / Math.PI;
+    base += `&star=${slat.toFixed(5)},${slon.toFixed(5)}`;
+  }
+  const aer = MODE === "aerial" ? "&aerial=1" : "";
+  posterBase = base + aer;
+  const isNormal = !FULL && CFG.w === SIZE_NORMAL[0] &&
+      CFG.h === SIZE_NORMAL[1];
+  let link = base + aer;
+  if (FULL) {
+    link += "&full=1";        // the viewer's window sets the size, not w/h
+  } else if (!isNormal && (URLP.get("w") || URLP.get("h"))) {
+    link += `&w=${CFG.w}&h=${CFG.h}`;
+  }
+  document.getElementById("permalink").href = link;
+  document.getElementById("tosmooth").href = "index.html" + link;
+  try {   // keep the address bar sharable: reload/back preserve the view
+    if (location.search !== link) history.replaceState(null, "", link);
+  } catch (e) { /* file:// etc. */ }
+  const szn = document.getElementById("szn");
+  const szf = document.getElementById("szf");
+  szn.href = base + aer;
+  szf.href = base + aer + "&full=1";
+  szn.style.fontWeight = isNormal ? "bold" : "normal";
+  szf.style.fontWeight = FULL ? "bold" : "normal";
+  const vmap = document.getElementById("vmap");
+  const vaer = document.getElementById("vaer");
+  vmap.href = base;
+  vaer.href = base + "&aerial=1";
+  vmap.style.fontWeight = MODE === "map" ? "bold" : "normal";
+  vaer.style.fontWeight = MODE === "aerial" ? "bold" : "normal";
+}
+
+// a pane may have gone out unlabeled while the label data was still in
+// flight; repaint it once labels are available
+commonReady.then(() => {
+  if (COMMON && !lastHadLabels) show();
+});
+
+function clampIJ() {   // keep the pane center inside the baked region
+  const [, mpp] = CFG.zooms[ZI];
+  const step = CFG.w * 0.6 * mpp;
+  I = Math.max((CFG.region[0] - CFG.cx) / step,
+      Math.min((CFG.region[2] - CFG.cx) / step, I));
+  J = Math.max((CFG.region[1] - CFG.cy) / step,
+      Math.min((CFG.region[3] - CFG.cy) / step, J));
+}
+// warm the eight neighbor panes' chunks once the current pane has
+// settled, so the next pan renders without waiting on the network
+let prefetchTimer = 0;
+function prefetchNeighbors(myseq) {
+  if (seq !== myseq) return;
+  if (CFG.w * CFG.h > 2e6) return;   // poster runs: don't warm 8 more
+
+  const [zoom, mpp] = CFG.zooms[ZI];
+  for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1],
+                          [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+    for (const f of filesFor(CFG, paneView(CFG, I + di, J + dj, mpp), zoom)) {
+      loadChunk(f);
+    }
+  }
+}
+
+function pan(di, dj) {
+  I += di;
+  J += dj;
+  clampIJ();
+  show();
+}
+function zoomTo(k) {
+  const Z2 = Math.max(0, Math.min(CFG.zooms.length - 1, k));
+  if (Z2 === ZI) return;
+  const s = CFG.zooms[ZI][1] / CFG.zooms[Z2][1];
+  I = I * s;
+  J = J * s;
+  ZI = Z2;
+  clampIJ();
+  updateLadder();
+  show();
+}
+function zoom(dl) { zoomTo(ZI + dl); }
+
+// re-center on a map pixel (MapQuest's "click on the map to re-center"),
+// optionally changing zoom by dz around that point
+function recenterOn(px, py, dz) {
+  const [, mpp] = CFG.zooms[ZI];
+  const view = paneView(CFG, I, J, mpp);
+  const mx = view.x0 + px * mpp, my = view.y1 - py * mpp;
+  if (dz) {
+    ZI = Math.max(0, Math.min(CFG.zooms.length - 1, ZI + dz));
+    updateLadder();
+  }
+  const step = CFG.w * 0.6 * CFG.zooms[ZI][1];
+  I = (mx - CFG.cx) / step;
+  J = (my - CFG.cy) / step;
+  clampIJ();
+  show();
+}
+function mapPixel(clientX, clientY) {   // event position -> pane pixel
+  const r = map.getBoundingClientRect();
+  return [(clientX - r.left) * CFG.w / r.width,
+          (clientY - r.top) * CFG.h / r.height];
+}
+
+// the zoom ladder under the map: one cell per level, coarsest on the left
+const lcells = [];
+{
+  const box = document.getElementById("lcells");
+  for (let k = 0; k < CFG.zooms.length; k++) {
+    const c = document.createElement("div");
+    c.className = "cell";
+    c.title = `zoom level ${k + 1}`;
+    c.setAttribute("role", "button");
+    c.setAttribute("aria-label", `zoom level ${k + 1}`);
+    c.addEventListener("click", () => zoomTo(k));
+    box.appendChild(c);
+    lcells[k] = c;
+  }
+}
+function updateLadder() {
+  lcells.forEach((c, k) => c.classList.toggle("cur", k === ZI));
+}
+updateLadder();
+for (const b of document.querySelectorAll("button[data-p]")) {
+  b.addEventListener("click", () => pan(...b.dataset.p.split(",").map(Number)));
+}
+document.getElementById("vmap").addEventListener("click", e => {
+  e.preventDefault();
+  if (MODE !== "map") { MODE = "map"; show(); }
+});
+document.getElementById("vaer").addEventListener("click", e => {
+  e.preventDefault();
+  if (MODE !== "aerial") { MODE = "aerial"; show(); }
+});
+document.getElementById("zin").addEventListener("click", () => zoom(1));
+document.getElementById("zout").addEventListener("click", () => zoom(-1));
+// poster export: re-open the current view at a poster pane size (the
+// &w=/&h= flow); Save as GIF then downloads it at twice that
+document.getElementById("poster").addEventListener("click", e => {
+  e.preventDefault();
+  if (!posterBase) return;
+  const v = prompt("Poster pane size, width x height (64-4000 each).\n" +
+                   "The saved GIF is twice that size:", "4000x3000");
+  const m = v && v.match(/^\s*(\d+)\s*[x*,\s]\s*(\d+)\s*$/i);
+  if (!m) return;
+  const w = Math.max(64, Math.min(4000, +m[1]));
+  const h = Math.max(64, Math.min(4000, +m[2]));
+  location.href = posterBase + `&w=${w}&h=${h}`;
+});
+addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" || e.metaKey || e.ctrlKey || e.altKey) return;
+  const d = {ArrowLeft: [-1, 0], ArrowRight: [1, 0],
+             ArrowUp: [0, 1], ArrowDown: [0, -1]}[e.key];
+  if (d) { pan(...d); e.preventDefault(); }
+  else if (e.key === "+" || e.key === "=" || e.key === "PageUp") {
+    zoom(1);
+    e.preventDefault();
+  } else if (e.key === "-" || e.key === "PageDown") {
+    zoom(-1);
+    e.preventDefault();
+  }
+});
+
+// Full Screen tracks the window: re-fit the pane on resize, keeping the
+// geographic center (I/J are in pane steps, which scale with CFG.w)
+if (FULL) {
+  let rsTimer = 0;
+  addEventListener("resize", () => {
+    clearTimeout(rsTimer);
+    rsTimer = setTimeout(() => {
+      const w0 = CFG.w;
+      [CFG.w, CFG.h] = fullSize();
+      map.width = CFG.w;
+      map.height = CFG.h;
+      I = I * w0 / CFG.w;
+      J = J * w0 / CFG.w;
+      clampIJ();
+      show();
+    }, 200);
+  });
+}
+
+// mouse on the map: click re-centers (deferred, so a double-click doesn't
+// re-center twice), double-click zooms in on the point, wheel zooms
+let clickTimer = 0, wheelLock = 0;
+map.addEventListener("click", e => {
+  if (e.detail > 1) return;             // part of a double-click
+  const [px, py] = mapPixel(e.clientX, e.clientY);
+  clearTimeout(clickTimer);
+  clickTimer = setTimeout(() => recenterOn(px, py, 0), 250);
+});
+map.addEventListener("dblclick", e => {
+  e.preventDefault();
+  clearTimeout(clickTimer);
+  const [px, py] = mapPixel(e.clientX, e.clientY);
+  recenterOn(px, py, 1);
+});
+map.addEventListener("wheel", e => {
+  e.preventDefault();
+  if (e.timeStamp - wheelLock < 250) return;
+  wheelLock = e.timeStamp;
+  zoom(e.deltaY < 0 ? 1 : -1);
+}, {passive: false});
+
+// search: places beat streets, exact beats prefix beats substring, closer
+// beats farther; the best hit jumps there and drops the red star, other
+// matches are offered as links
+const KIND_ZOOM = {0: 6, 1: 7, 2: 8, 3: 9, 4: 10};
+let gazReady = null;
+function ensureGaz() {          // prefetched on search-box focus
+  if (!gazReady) {
+    gazReady = fetch("gazetteer.json" + V).then(r => r.json())
+        .then(j => { GAZ = j.g; })
+        .catch(() => { gazReady = null; });
+  }
+  return gazReady;
+}
+function jumpTo(m) {
+  let zi = CFG.zooms.findIndex(z => z[0] === KIND_ZOOM[m.kind]);
+  if (zi < 0) zi = CFG.zooms.length - 1;
+  ZI = zi;
+  updateLadder();
+  const step = CFG.w * 0.6 * CFG.zooms[ZI][1];
+  I = (m.x - CFG.cx) / step;
+  J = (m.y - CFG.cy) / step;
+  star = [m.x, m.y];
+  clampIJ();
+  show();
+}
+async function search(qraw) {
+  const fold = v => v.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+  // commas become spaces so "rue de la gare, nyon" matches "name context"
+  const query = fold(qraw.trim()).replace(/\s*,\s*/g, " ")
+      .replace(/\s+/g, " ");
+  if (!query) return;
+  await commonReady;
+  await ensureGaz();
+  matchesBox.textContent = "";
+  if (!GAZ || !COMMON) {
+    msgEl.textContent = "Search is unavailable right now — try again.";
+    return;
+  }
+  const curStep = CFG.w * 0.6 * CFG.zooms[ZI][1];
+  const curX = CFG.cx + I * curStep, curY = CFG.cy + J * curStep;
+  const found = [];
+  for (const row of GAZ) {
+    const [sid, kind, kx, ky] = row;
+    const name = kind === 5 ? sid : COMMON.strings[sid];
+    const ctx = kind === 4 && row.length > 4 ? COMMON.strings[row[4]] : null;
+    const f = fold(name);
+    let tier = f === query ? 0 : f.startsWith(query) ? 1
+        : f.includes(query) ? 2 : 3;
+    if (tier === 3 && ctx) {                  // try "name context" too
+      const fc = f + " " + fold(ctx);
+      tier = fc === query ? 0 : fc.startsWith(query) ? 1
+          : fc.includes(query) ? 2 : 3;
+    }
+    if (tier === 3) continue;
+    const x = kx * CFG.q, y = ky * CFG.q;
+    const score = tier * 1e15 + kind * 1e13 +
+        (x - curX) ** 2 + (y - curY) ** 2;
+    found.push({kind, name, ctx, x, y, tier, score});
+  }
+  found.sort((a, b) => a.score - b.score);
+  if (!found.length) {
+    msgEl.textContent = CFG.regionName
+        ? `Sorry, "${qraw.trim()}" was not found — this map covers ` +
+          `${CFG.regionName} only. Try again!`
+        : `Sorry, "${qraw.trim()}" was not found. Try again!`;
+    return;
+  }
+  // in-map hits beat out-of-map places unless only the out-of-map name is
+  // the exact query: "flon" finds Rue du Flon, not Flond GR, but "zurich"
+  // still says Zürich is outside this map
+  const inside = found.filter(m => m.kind !== 5);
+  const away = found.find(m => m.kind === 5);
+  if (!inside.length || (away && away.tier === 0 && inside[0].tier > 0)) {
+    msgEl.textContent = `Sorry, ${away.name} is outside this map. Try again!`;
+    return;
+  }
+  const best = inside[0];
+  msgEl.textContent = "";
+  retryShown = false;
+  // distinct alternative hits inside the map, MapQuest's "several matches"
+  const lbl = m => m.name +
+      (m.ctx ? ` (${m.ctx})` : m.kind === 4 ? " (street)" : "");
+  const key = m => m.kind + "|" + m.name + "|" + (m.ctx || m.x);
+  const seen = new Set([key(best)]);
+  const alts = [];
+  for (const m of inside) {
+    const k = key(m);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    alts.push(m);
+    if (alts.length >= 6) break;
+  }
+  matchesBox.textContent = "Showing: ";
+  const cur = document.createElement("b");
+  cur.textContent = lbl(best);
+  matchesBox.appendChild(cur);
+  if (alts.length) {
+    matchesBox.appendChild(
+        document.createTextNode(" · We also found: "));
+    alts.forEach((m, i) => {
+      if (i) matchesBox.appendChild(document.createTextNode(", "));
+      const a = document.createElement("a");
+      a.href = "#";
+      a.textContent = lbl(m);
+      a.addEventListener("click", ev => {
+        ev.preventDefault();
+        cur.textContent = lbl(m);
+        jumpTo(m);
+      });
+      matchesBox.appendChild(a);
+    });
+  }
+  jumpTo(best);
+}
+document.getElementById("q").addEventListener("focus", ensureGaz);
+document.getElementById("sform").addEventListener("submit", e => {
+  e.preventDefault();
+  search(document.getElementById("q").value);
+});
+
+// touch: tap re-centers, double-tap zooms in on the point, two-finger tap
+// zooms out, swipe pans (preventDefault keeps synthetic clicks away)
+let tx = null, ty = null, twoFinger = false, lastTap = 0, tapTimer = 0;
+map.addEventListener("touchstart", e => {
+  twoFinger = e.touches.length > 1;
+  tx = e.touches[0].clientX; ty = e.touches[0].clientY;
+}, {passive: true});
+map.addEventListener("touchend", e => {
+  if (tx === null || e.touches.length > 0) return;
+  e.preventDefault();
+  const ex = e.changedTouches[0].clientX, ey = e.changedTouches[0].clientY;
+  const dx = ex - tx, dy = ey - ty;
+  tx = ty = null;
+  if (Math.abs(dx) < 30 && Math.abs(dy) < 30) {
+    if (twoFinger) { zoom(-1); return; }
+    const [px, py] = mapPixel(ex, ey);
+    clearTimeout(tapTimer);
+    if (e.timeStamp - lastTap < 350) {
+      lastTap = 0;
+      recenterOn(px, py, 1);
+    } else {
+      lastTap = e.timeStamp;
+      tapTimer = setTimeout(() => recenterOn(px, py, 0), 350);
+    }
+  } else if (!twoFinger) {
+    if (Math.abs(dx) > Math.abs(dy)) pan(dx < 0 ? 1 : -1, 0);
+    else pan(0, dy < 0 ? -1 : 1);
+  }
+}, {passive: false});
+show();
+</script>
+</body>
+</html>

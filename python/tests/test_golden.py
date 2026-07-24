@@ -61,6 +61,17 @@ def test_goldens_obey_the_charter():
 
 
 @pytest.mark.skipif(not NODE, reason="node not installed")
+def test_tiles_compose_to_pane():
+    """World-aligned 256px tiles, rendered independently, must reproduce
+    the directly rendered pane geometry byte for byte — the invariance the
+    client's tile cache is built on."""
+    r = subprocess.run(
+        [NODE, os.path.join(HERE, "tile_check.js"), SITE],
+        capture_output=True, text=True)
+    assert r.returncode == 0, f"tile seams:\n{r.stdout}{r.stderr}"
+
+
+@pytest.mark.skipif(not NODE, reason="node not installed")
 def test_bake_and_render(tmp_path):
     site = tmp_path / "site"
     out = tmp_path / "out"

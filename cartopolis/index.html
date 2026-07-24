@@ -78,7 +78,7 @@ body.fullmode { margin: 6px; }
 <div class="maprow">
 <div class="frame">
 <button data-p="-1,1" aria-label="Pan northwest">&#8598;</button><button data-p="0,1" aria-label="Pan north">&uarr;</button><button data-p="1,1" aria-label="Pan northeast">&#8599;</button>
-<button data-p="-1,0" aria-label="Pan west">&larr;</button><img id="map" src="" width="350" height="410" alt="map"><button data-p="1,0" aria-label="Pan east">&rarr;</button>
+<button data-p="-1,0" aria-label="Pan west">&larr;</button><canvas id="map" width="700" height="820" role="img" aria-label="map"></canvas><button data-p="1,0" aria-label="Pan east">&rarr;</button>
 <button data-p="-1,-1" aria-label="Pan southwest">&#8601;</button><button data-p="0,-1" aria-label="Pan south">&darr;</button><button data-p="1,-1" aria-label="Pan southeast">&#8600;</button>
 </div>
 <div class="ladder">Country
@@ -94,22 +94,23 @@ Street</div>
 <a id="szf" href="">Full Screen</a> &nbsp;&nbsp; View:
 <a id="vmap" href="">Map</a> &middot;
 <a id="vaer" href="">Aerial Photo</a></div>
-<p class="note"><a id="dlgif" download="cartopolis.gif">Save as GIF</a> &middot;
+<p class="note"><a id="dlgif" href="#">Save as GIF</a> &middot;
 <a id="poster" href="">Export Poster&hellip;</a> &middot;
 <a id="permalink" href="">Link to this Map</a> &middot;
+<a id="toclassic" href="classic.html">Classic Edition</a> &middot;
 <a href="https://seriot.ch/drawing/cartopolis/">Blog Post</a></p>
 <p class="note help">
-<b>Usage:</b> Click the map to re-center; double-click (or double-tap) to zoom in; pan
-with the arrows (or arrow keys, or a swipe); zoom with + and &minus;,
-PageUp/PageDown, the mouse wheel or a two-finger tap; search finds places
-and streets<br>
+<b>Usage:</b> Drag the map to pan (the arrows, arrow keys and swipes still
+work); click the map to re-center; double-click (or double-tap) to zoom in;
+zoom with + and &minus;, PageUp/PageDown, the mouse wheel or a two-finger
+tap; search finds places and streets<br>
 <b>Posters:</b> Export Poster re-renders the map at up to 4000&times;4000
 (or add <code>&amp;w=</code>/<code>&amp;h=</code> to the address &mdash;
 try <a href="?lat=46.52000&amp;lon=6.63200&amp;z=11&amp;w=4000&amp;h=4000">Lausanne
 at 4000&times;4000, maximum zoom</a>), and
 Save as GIF downloads it at twice the pane: a real 8000&times;8000 GIF<br>
-<b>Technology:</b> Map panes are drawn on the fly from raw OSM vectors and encoded as
-216-color GIFs in your browser.<br>
+<b>Technology:</b> Map tiles are drawn on the fly from raw OSM vectors in
+your browser; Save as GIF encodes the pane as a real 216-color GIF.<br>
 <b>Credits:</b> Aerial Photo shows current swisstopo imagery.
 &copy;2026 Cartopolis.
 Map data &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.<br>
@@ -119,10 +120,14 @@ Best viewed in Netscape Navigator 4.</p>
 <script src="client.js"></script>
 <script>
 const map = document.getElementById("map");
+const ctx2d = map.getContext("2d");
 const where = document.getElementById("where");
 const msgEl = document.getElementById("msg");
 const matchesBox = document.getElementById("matches");
-let I = 0, J = 0;
+// the camera: viewport center in Mercator meters + a discrete zoom level.
+// Views derived from it snap to the world pixel grid (camView), so every
+// frame is an integer-pixel crop of the one deterministic world raster.
+let camX = CFG.cx, camY = CFG.cy;
 let ZI = CFG.zooms.findIndex(z => z[0] === 6);
 const cache = new Map();
 let COMMON = null;
@@ -149,9 +154,22 @@ if (location.protocol === "file:") {
 }
 let GAZ = null, star = null;
 
+function curMpp() { return CFG.zooms[ZI][1]; }
+function curZoom() { return CFG.zooms[ZI][0]; }
+function camView(w = CFG.w, h = CFG.h) {   // snapped like paneView
+  const mpp = curMpp();
+  const ox = Math.round(camX / mpp) - (w >> 1);
+  const oy = Math.round(camY / mpp) + (h >> 1);
+  return { x0: ox * mpp, y1: oy * mpp, mpp, w, h };
+}
+function clampCam() {   // keep the viewport center inside the baked region
+  camX = Math.max(CFG.region[0], Math.min(CFG.region[2], camX));
+  camY = Math.max(CFG.region[1], Math.min(CFG.region[3], camY));
+}
+
 // --- data loading: chunks live inside pack files, one Range request per
 // chunk -------------------------------------------------------------------
-let loadFailures = 0;             // network trouble during the current pane
+let loadFailures = 0;             // network trouble counter
 
 const tocs = new Map();           // pack name -> Promise of TOC (null = 404)
 function loadTOC(p) {
@@ -201,7 +219,7 @@ async function loadBig(zoom, n) {       // one shared big feature, cached
   return bf;
 }
 
-const CACHE_MAX = 400;                  // parsed chunks kept in memory
+const CACHE_MAX = 600;                  // parsed chunks kept in memory
 async function loadChunk(f) {
   if (cache.has(f.name)) {                // LRU refresh
     const v = cache.get(f.name);
@@ -226,22 +244,23 @@ async function loadChunk(f) {
   return data;
 }
 
-let mapURL = null;
-function displayBlob(blob, ext) {
-  // Blob URL, not base64 data: — a poster-size image as a data URL would
-  // cost several extra copies of itself in strings
-  if (mapURL) URL.revokeObjectURL(mapURL);
-  mapURL = URL.createObjectURL(blob);
-  map.src = mapURL;
-  const dl = document.getElementById("dlgif");
-  dl.href = mapURL;
-  dl.download = "cartopolis." + ext;
-  dl.textContent = "Save as " + ext.toUpperCase();
-}
-function display(raster) {
-  const scaled = scale2x(toIndexed(raster), CFG.w, CFG.h);
-  const gif = encodeGIF(CFG.w * 2, CFG.h * 2, scaled);
-  displayBlob(new Blob([gif], {type: "image/gif"}), "gif");
+// gather everything a view draws: its chunks plus the shared big features
+async function gatherView(view, zoom) {
+  const files = filesFor(CFG, view, zoom);
+  const roadDatas =
+      await Promise.all(files.filter(f => f.kind === "road").map(loadChunk));
+  const tierDatas =
+      await Promise.all(files.filter(f => f.kind === "tier").map(loadChunk));
+  const refIds = new Set();
+  for (const d of tierDatas) for (const n of d.refs || []) refIds.add(n);
+  if (refIds.size) {
+    const extra = {};
+    await Promise.all([...refIds].map(n => loadBig(zoom, n).then(bf => {
+      if (bf) (extra[bf.key] = extra[bf.key] || []).push(bf.row);
+    })));
+    tierDatas.push(extra);
+  }
+  return {roadDatas, tierDatas};
 }
 
 // deep links, MapQuest-style:
@@ -264,6 +283,11 @@ function mercPt(lat, lon) {
   const R0 = 6378137;
   return [R0 * lon * Math.PI / 180,
           R0 * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360))];
+}
+function fitCanvas() {   // 2x backing store, displayed at 1x CSS pixels
+  map.width = CFG.w * 2;
+  map.height = CFG.h * 2;
+  map.style.width = CFG.w + "px";
 }
 {
   // &w=/&h= accept poster sizes: the saved GIF is 2x the pane, so
@@ -289,8 +313,7 @@ function mercPt(lat, lon) {
       CFG.h = Math.max(380, Math.min(SIZE_NORMAL[1], innerHeight - 220));
     }
   }
-  map.width = CFG.w;
-  map.height = CFG.h;
+  fitCanvas();
   const pz = parseInt(URLP.get("z") || URLP.get("zoom"), 10);
   const zi = CFG.zooms.findIndex(zz => zz[0] === pz);
   if (zi >= 0) ZI = zi;
@@ -302,29 +325,26 @@ function mercPt(lat, lon) {
   }
   const plat = parseFloat(URLP.get("lat")), plon = parseFloat(URLP.get("lon"));
   if (isFinite(plat) && isFinite(plon)) {
-    const [mx, my] = mercPt(plat, plon);
-    const step = CFG.w * 0.6 * CFG.zooms[ZI][1];
-    I = (mx - CFG.cx) / step;         // fractional: centers are continuous
-    J = (my - CFG.cy) / step;
+    [camX, camY] = mercPt(plat, plon);
   }
   const ps = (URLP.get("star") || "").split(",").map(Number);
   if (ps.length === 2 && ps.every(isFinite)) star = mercPt(ps[0], ps[1]);
-  clampIJ();
+  clampCam();
 }
+// poster panes skip the tile cache and render in one piece, like a print
+const CLASSIC = CFG.w * CFG.h > 3e6;
 
 // --- Aerial Photo mode: current full-color swisstopo SWISSIMAGE tiles.
 // MapQuest offered "Aerial Photo" in 1999 backed by TerraServer; ours is
 // backed by swisstopo. The photo stays modern — only the chrome (scale
-// bar, credits, star) is composited on top, pixel-exact and aliased —
-// and the pane displays and saves as PNG (a truecolor photo can't be a
-// 216-color GIF).
+// bar, credits, star) is composited on top, pixel-exact and aliased.
 const AERIAL_URL = (z, x, y) => "https://wmts.geo.admin.ch/1.0.0/" +
     `ch.swisstopo.swissimage/default/current/3857/${z}/${x}/${y}.jpeg`;
 const MERC_MAX = 20037508.342789244;
-const tileCache = new Map();          // url -> Promise of Image (null = miss)
-function loadTile(url) {
-  if (!tileCache.has(url)) {
-    tileCache.set(url, new Promise(res => {
+const photoCache = new Map();         // url -> Promise of Image (null = miss)
+function loadPhoto(url) {
+  if (!photoCache.has(url)) {
+    photoCache.set(url, new Promise(res => {
       const img = new Image();
       img.crossOrigin = "anonymous";
       img.onload = () => res(img);
@@ -332,7 +352,7 @@ function loadTile(url) {
       img.src = url;
     }));
   }
-  return tileCache.get(url);
+  return photoCache.get(url);
 }
 async function renderAerial(view) {
   const z = Math.max(0, Math.min(19,
@@ -351,7 +371,7 @@ async function renderAerial(view) {
   const jobs = [];
   for (let tx = tx0; tx <= tx1; tx++) {
     for (let ty = ty0; ty <= ty1; ty++) {
-      jobs.push(loadTile(AERIAL_URL(z, tx, ty)).then(img => {
+      jobs.push(loadPhoto(AERIAL_URL(z, tx, ty)).then(img => {
         if (!img) return;
         // integer edges shared with the neighbors: no seams
         const px0 = Math.round((tx * span - MERC_MAX - view.x0) / view.mpp);
@@ -371,110 +391,520 @@ function stampMarker(r, x, y, marker) {   // the red star on aerial panes
     for (const [dx, dy] of pxs) r.point(x + dx, y + dy, ink);
   }
 }
+// bake the 1999 chrome (and the star) into an aerial photo canvas — used
+// by the aerial Save as PNG export
+function bakeAerialChrome(view, ctx) {
+  const SENTL = 0x010203;
+  const cr = new Raster(view.w, view.h);
+  cr.fill(SENTL);
+  chromePass({...CFG, notes: CFG.notes.concat("(C)swisstopo")},
+             view, cr, COMMON);
+  if (star) {
+    const [ox, oy] = viewOrigin(view);
+    stampMarker(cr, rint(star[0] / view.mpp) - ox,
+                oy - rint(star[1] / view.mpp), COMMON.markers.star);
+  }
+  const id = ctx.getImageData(0, 0, view.w, view.h);
+  for (let i = 0; i < cr.px.length; i++) {
+    const v = cr.px[i];
+    if (v !== SENTL) {
+      const o = i * 4;
+      id.data[o] = (v >> 16) & 255;
+      id.data[o + 1] = (v >> 8) & 255;
+      id.data[o + 2] = v & 255;
+      id.data[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(id, 0, 0);
+}
 
-let seq = 0, busyTimer = 0, retryShown = false, lastHadLabels = false;
-let posterBase = "";      // current view's ?lat=&lon=&z=[&star=] link
-async function show() {
-  const my = ++seq;
-  const fail0 = loadFailures;
-  // dim the stale pane, but only once loading takes noticeable time
-  clearTimeout(busyTimer);
-  busyTimer = setTimeout(() => {
-    if (my === seq) map.classList.add("busy");
-  }, 150);
-  const [zoom, mpp] = CFG.zooms[ZI];
-  const view = paneView(CFG, I, J, mpp);
-  if (MODE === "aerial") {
-    if (!COMMON) {
-      await Promise.race([commonReady, new Promise(r => setTimeout(r, 150))]);
+// --- layers: what a frame composes, all blitted at integer offsets --------
+// A layer remembers the world-pixel anchor of its bitmap's top-left corner
+// and the mpp it was rendered at; ppb is world pixels per bitmap pixel
+// (1 for rasters, 0.5 for snapshots of the 2x backing store).
+const SENT = 0x010203;    // transparent sentinel for overlay rasters
+let baseL = null;         // aerial photo / classic poster pane
+let overlayL = null;      // labels + shields + star (star only on aerial)
+let chromeL = null;       // scale bar, credits, border — screen-fixed
+let snapL = null;         // previous frame, scaled: zoom-change placeholder
+
+function rasterBitmap(r, sentinel) {   // Raster -> RGBA ImageBitmap
+  const id = new ImageData(r.w, r.h);
+  const d = id.data;
+  for (let i = 0; i < r.px.length; i++) {
+    const v = r.px[i];
+    if (v === sentinel) continue;      // stays alpha 0
+    const o = i * 4;
+    d[o] = (v >> 16) & 255;
+    d[o + 1] = (v >> 8) & 255;
+    d[o + 2] = v & 255;
+    d[o + 3] = 255;
+  }
+  return createImageBitmap(id);
+}
+
+function drawLayer(L, ox, oyd, mpp, smooth) {
+  const s = L.mpp / mpp;               // world scale vs the current zoom
+  ctx2d.imageSmoothingEnabled = !!smooth;
+  ctx2d.drawImage(L.bmp,
+      (L.ox * s - ox) * 2, (L.oyd * s - oyd) * 2,
+      L.bmp.width * L.ppb * s * 2, L.bmp.height * L.ppb * s * 2);
+  ctx2d.imageSmoothingEnabled = false;
+}
+
+// --- the tile cache: world-aligned 256px geometry tiles ------------------
+const TILE_CACHE_MAX = 160;
+const tiles = new Map();      // key -> {bmp, incomplete}, LRU
+const tileJobs = new Set();   // keys currently rendering
+
+function tileKey(mpp, tx, ty) { return mpp + ":" + tx + ":" + ty; }
+
+function visibleTiles(view) {
+  const [ox, oyUp] = viewOrigin(view);
+  const oyd = -oyUp;
+  const list = [];
+  for (let ty = Math.floor(oyd / TILE); ty * TILE < oyd + view.h; ty++) {
+    for (let tx = Math.floor(ox / TILE); tx * TILE < ox + view.w; tx++) {
+      list.push([tx, ty]);
     }
-    const {cv, ctx} = await renderAerial(view);
-    if (my !== seq) return;
-    if (COMMON) {
-      // draw the 1999 chrome (and the star) into a sentinel-filled
-      // raster, then composite its pixels over the photo
-      const SENT = 0x010203;
-      const cr = new Raster(view.w, view.h);
-      cr.fill(SENT);
-      chromePass({...CFG, notes: CFG.notes.concat("(C)swisstopo")},
-                 view, cr, COMMON);
-      if (star) {
-        stampMarker(cr, rint((star[0] - view.x0) / view.mpp),
-                    rint((view.y1 - star[1]) / view.mpp),
-                    COMMON.markers.star);
-      }
-      const id = ctx.getImageData(0, 0, view.w, view.h);
-      for (let i = 0; i < cr.px.length; i++) {
-        const v = cr.px[i];
-        if (v !== SENT) {
-          const o = i * 4;
-          id.data[o] = (v >> 16) & 255;
-          id.data[o + 1] = (v >> 8) & 255;
-          id.data[o + 2] = v & 255;
-          id.data[o + 3] = 255;
-        }
-      }
-      ctx.putImageData(id, 0, 0);
+  }
+  return {list, ox, oyd};
+}
+
+async function startTile(mpp, zoom, tx, ty) {
+  const key = tileKey(mpp, tx, ty);
+  if (tiles.has(key) || tileJobs.has(key)) return;
+  tileJobs.add(key);
+  try {
+    const fail0 = loadFailures;
+    const view = tileView(mpp, tx, ty);
+    const {roadDatas, tierDatas} = await gatherView(view, zoom);
+    const r = renderGeometry(CFG, view, roadDatas, tierDatas);
+    const bmp = await rasterBitmap(r);
+    if (tiles.size >= TILE_CACHE_MAX) {
+      tiles.delete(tiles.keys().next().value);
     }
-    const blob = await new Promise(res => cv.toBlob(res, "image/png"));
-    if (my !== seq) return;
-    displayBlob(blob, "png");
+    tiles.set(key, {bmp, incomplete: loadFailures > fail0});
+    requestFrame();
+  } finally {
+    tileJobs.delete(key);
+  }
+}
+
+// --- the frame loop: pure composition, no rendering ----------------------
+let framePending = false;
+function requestFrame() {
+  if (!framePending) {
+    framePending = true;
+    requestAnimationFrame(drawFrame);
+  }
+}
+function drawFrame() {
+  framePending = false;
+  stepMotion(performance.now());
+  const view = camView();
+  const [ox, oyUp] = viewOrigin(view);
+  const oyd = -oyUp;
+  ctx2d.imageSmoothingEnabled = false;
+  ctx2d.fillStyle = MODE === "aerial" ? "#999999" : CFG.colors.land;
+  ctx2d.fillRect(0, 0, map.width, map.height);
+  if (MODE === "aerial" || CLASSIC) {
+    if (baseL) drawLayer(baseL, ox, oyd, view.mpp, MODE === "aerial");
   } else {
-    const files = filesFor(CFG, view, zoom);
-    const roadFiles = files.filter(f => f.kind === "road");
-    const tierFiles = files.filter(f => f.kind === "tier");
-    const roadDatas = await Promise.all(roadFiles.map(loadChunk));
-    const tierDatas = await Promise.all(tierFiles.map(loadChunk));
-    // wait a beat for the label data so a warm cache never flashes an
-    // unlabeled pane, then render with whatever is there — the commonReady
-    // hook below repaints once the labels land
-    if (!COMMON) {
-      await Promise.race([commonReady, new Promise(r => setTimeout(r, 150))]);
+    if (snapL) drawLayer(snapL, ox, oyd, view.mpp, false);
+    const zoom = curZoom();
+    let missing = false;
+    for (const [tx, ty] of visibleTiles(view).list) {
+      const key = tileKey(view.mpp, tx, ty);
+      const t = tiles.get(key);
+      if (t) {
+        tiles.delete(key);            // LRU refresh
+        tiles.set(key, t);
+        ctx2d.drawImage(t.bmp, (tx * TILE - ox) * 2, (ty * TILE - oyd) * 2,
+                        TILE * 2, TILE * 2);
+      } else {
+        missing = true;
+        startTile(view.mpp, zoom, tx, ty);
+      }
     }
-    const refIds = new Set();
-    for (const d of tierDatas) for (const n of d.refs || []) refIds.add(n);
-    if (refIds.size) {
-      const extra = {};
-      await Promise.all([...refIds].map(n => loadBig(zoom, n).then(bf => {
-        if (bf) (extra[bf.key] = extra[bf.key] || []).push(bf.row);
-      })));
-      if (my !== seq) return;
-      tierDatas.push(extra);
+    if (!missing) snapL = null;       // real tiles cover the placeholder
+  }
+  if (overlayL && overlayL.mpp === view.mpp) {
+    drawLayer(overlayL, ox, oyd, view.mpp, false);
+  }
+  if (chromeL) {
+    ctx2d.drawImage(chromeL.bmp, 0, 0, view.w * 2, view.h * 2);
+  }
+}
+
+// --- motion: drag, inertia, gliding pan steps ----------------------------
+let drag = null, inertia = null, glide = null;
+const pointers = new Map();     // pointerId -> {x0, y0}
+let multiTouch = false, multiMoved = false;
+let lastTap = 0, tapTimer = 0;
+
+function dragScale() {          // client px -> Mercator meters
+  const rect = map.getBoundingClientRect();
+  return (CFG.w / rect.width) * curMpp();
+}
+function stepMotion(now) {
+  if (glide) {
+    const u = Math.min(1, (now - glide.t0) / glide.dur);
+    const e = 1 - (1 - u) * (1 - u);            // ease out
+    camX = glide.x0 + (glide.x1 - glide.x0) * e;
+    camY = glide.y0 + (glide.y1 - glide.y0) * e;
+    if (u >= 1) {
+      glide = null;
+      scheduleSettle();
+    } else {
+      requestFrame();
     }
-    if (my !== seq) return;
-    display(renderPane(CFG, view, roadDatas, tierDatas, COMMON, star));
+  }
+  if (inertia) {
+    const dt = Math.min(64, now - inertia.t);
+    inertia.t = now;
+    camX -= inertia.vx * dt * inertia.k;
+    camY += inertia.vy * dt * inertia.k;
+    clampCam();
+    const decay = Math.pow(0.94, dt / 16.7);
+    inertia.vx *= decay;
+    inertia.vy *= decay;
+    if (Math.hypot(inertia.vx, inertia.vy) < 0.05) {
+      inertia = null;
+      scheduleSettle();
+    } else {
+      requestFrame();
+    }
+  }
+}
+function glideTo(x, y, dur = 250) {
+  glide = {x0: camX, y0: camY,
+           x1: Math.max(CFG.region[0], Math.min(CFG.region[2], x)),
+           y1: Math.max(CFG.region[1], Math.min(CFG.region[3], y)),
+           t0: performance.now(), dur};
+  requestFrame();
+}
+function pan(di, dj) {
+  const step = 0.6 * CFG.w * curMpp();
+  const fx = glide ? glide.x1 : camX, fy = glide ? glide.y1 : camY;
+  glideTo(fx + di * step, fy + dj * step);
+}
+
+map.addEventListener("pointerdown", e => {
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  e.preventDefault();
+  map.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, {x0: e.clientX, y0: e.clientY});
+  if (pointers.size === 1) {
+    drag = {id: e.pointerId, x: e.clientX, y: e.clientY,
+            x0: e.clientX, y0: e.clientY,
+            vx: 0, vy: 0, t: performance.now(), moved: false};
+    inertia = null;
+    glide = null;
+  } else {
+    multiTouch = true;      // second finger: no drag, maybe two-finger tap
+    drag = null;
+  }
+});
+map.addEventListener("pointermove", e => {
+  const p = pointers.get(e.pointerId);
+  if (p && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > 30) {
+    multiMoved = multiTouch;
+  }
+  if (!drag || e.pointerId !== drag.id) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (!drag.moved &&
+      (e.clientX - drag.x0) ** 2 + (e.clientY - drag.y0) ** 2 < 9) {
+    return;                 // 3px slop keeps clicks clickable
+  }
+  drag.moved = true;
+  const k = dragScale();
+  camX -= dx * k;
+  camY += dy * k;
+  clampCam();
+  const now = performance.now(), dt = Math.max(1, now - drag.t);
+  drag.vx = 0.8 * drag.vx + 0.2 * (dx / dt);    // client px per ms
+  drag.vy = 0.8 * drag.vy + 0.2 * (dy / dt);
+  drag.x = e.clientX;
+  drag.y = e.clientY;
+  drag.t = now;
+  clearTimeout(settleTimer);
+  requestFrame();
+});
+map.addEventListener("pointerup", e => {
+  pointers.delete(e.pointerId);
+  const d = drag;
+  if (d && e.pointerId === d.id) drag = null;
+  if (multiTouch) {
+    if (!pointers.size) {
+      const moved = multiMoved;
+      multiTouch = multiMoved = false;
+      if (!moved) zoom(-1);           // two-finger tap zooms out
+    }
+    return;
+  }
+  if (!d) return;
+  if (d.moved) {
+    if (Math.hypot(d.vx, d.vy) > 0.2 && performance.now() - d.t < 80) {
+      inertia = {vx: d.vx, vy: d.vy, t: performance.now(), k: dragScale()};
+      requestFrame();
+    } else {
+      scheduleSettle();
+    }
+  } else {
+    // tap: single re-centers (deferred, so a double doesn't re-center
+    // twice), double zooms in on the point — mouse and touch alike
+    const [px, py] = mapPixel(e.clientX, e.clientY);
+    clearTimeout(tapTimer);
+    if (e.timeStamp - lastTap < 350) {
+      lastTap = 0;
+      recenterOn(px, py, 1);
+    } else {
+      lastTap = e.timeStamp;
+      tapTimer = setTimeout(() => recenterOn(px, py, 0), 250);
+    }
+  }
+});
+map.addEventListener("pointercancel", e => {
+  pointers.delete(e.pointerId);
+  if (drag && drag.id === e.pointerId) {
+    drag = null;
+    scheduleSettle();
+  }
+  if (!pointers.size) multiTouch = multiMoved = false;
+});
+
+// --- zooming: discrete levels, previous frame scaled as a placeholder ----
+function changeZoom(k) {
+  const z2 = Math.max(0, Math.min(CFG.zooms.length - 1, k));
+  if (z2 === ZI) return;
+  if (MODE === "map" && !CLASSIC) {
+    const view = camView();
+    const [ox, oyUp] = viewOrigin(view);
+    createImageBitmap(map).then(bmp => {   // blocky 2005-style preview
+      snapL = {bmp, ox, oyd: -oyUp, mpp: view.mpp, ppb: 0.5};
+      requestFrame();
+    });
+  }
+  ZI = z2;
+  clampCam();
+  glide = inertia = null;
+  overlayL = null;
+  updateLadder();
+  requestFrame();
+  scheduleSettle(80);
+}
+function zoom(dl) { changeZoom(ZI + dl); }
+function zoomAt(px, py, dl) {   // keep the point under the cursor fixed
+  const z2 = Math.max(0, Math.min(CFG.zooms.length - 1, ZI + dl));
+  if (z2 === ZI) return;
+  const view = camView();
+  const mx = view.x0 + px * view.mpp, my = view.y1 - py * view.mpp;
+  const m2 = CFG.zooms[z2][1];
+  camX = mx + (CFG.w / 2 - px) * m2;
+  camY = my + (py - CFG.h / 2) * m2;
+  changeZoom(z2);
+}
+
+// re-center on a map pixel (MapQuest's "click on the map to re-center"),
+// optionally changing zoom by dz around that point
+function recenterOn(px, py, dz) {
+  const view = camView();
+  camX = view.x0 + px * view.mpp;
+  camY = view.y1 - py * view.mpp;
+  if (dz) {
+    changeZoom(ZI + dz);
+  } else {
+    clampCam();
+    refresh();
+  }
+}
+function mapPixel(clientX, clientY) {   // event position -> pane pixel
+  const r = map.getBoundingClientRect();
+  return [(clientX - r.left) * CFG.w / r.width,
+          (clientY - r.top) * CFG.h / r.height];
+}
+
+// --- settle: when motion stops, place labels, fix chrome, update the URL --
+let seq = 0, settleTimer = 0, busyTimer = 0, prefetchTimer = 0;
+let retryShown = false, lastHadLabels = false;
+let posterBase = "";      // current view's ?lat=&lon=&z=[&star=] link
+
+function scheduleSettle(ms = 200) {
+  clearTimeout(settleTimer);
+  settleTimer = setTimeout(settle, ms);
+}
+function refresh() {
+  requestFrame();
+  scheduleSettle(0);
+}
+
+async function buildOverlay(my) {
+  const view = camView();
+  const {roadDatas, tierDatas} = await gatherView(view, curZoom());
+  // wait a beat for the label data so a warm cache never flashes an
+  // unlabeled pane — the commonReady hook below settles again once the
+  // labels land
+  if (!COMMON) {
+    await Promise.race([commonReady, new Promise(r => setTimeout(r, 150))]);
+  }
+  if (my !== seq) return;
+  const r = new Raster(view.w, view.h);
+  r.fill(SENT);
+  if (COMMON) {
+    labelPass(CFG, view, r, roadDatas, tierDatas, COMMON, star);
   }
   lastHadLabels = !!COMMON;
-  map.classList.toggle("photo", MODE === "aerial");
+  const bmp = await rasterBitmap(r, SENT);
+  if (my !== seq) return;
+  const [ox, oyUp] = viewOrigin(view);
+  overlayL = {bmp, ox, oyd: -oyUp, mpp: view.mpp, ppb: 1};
+}
+
+async function buildChrome(my) {
+  if (!COMMON || CLASSIC) return;
+  const view = camView();
+  const cfg = MODE === "aerial"
+      ? {...CFG, notes: CFG.notes.concat("(C)swisstopo")} : CFG;
+  const cr = new Raster(view.w, view.h);
+  cr.fill(SENT);
+  chromePass(cfg, view, cr, COMMON);
+  const bmp = await rasterBitmap(cr, SENT);
+  if (my !== seq) return;
+  chromeL = {bmp};
+}
+
+async function settleAerial(my) {
+  const view = camView();
+  if (!COMMON) {
+    await Promise.race([commonReady, new Promise(r => setTimeout(r, 150))]);
+  }
+  const {cv} = await renderAerial(view);
+  if (my !== seq) return;
+  const bmp = await createImageBitmap(cv);
+  if (my !== seq) return;
+  const [ox, oyUp] = viewOrigin(view);
+  baseL = {bmp, ox, oyd: -oyUp, mpp: view.mpp, ppb: 1};
+  snapL = null;
+  overlayL = null;
+  if (star && COMMON) {
+    const r = new Raster(view.w, view.h);
+    r.fill(SENT);
+    stampMarker(r, rint(star[0] / view.mpp) - ox,
+                oyUp - rint(star[1] / view.mpp), COMMON.markers.star);
+    const sbmp = await rasterBitmap(r, SENT);
+    if (my !== seq) return;
+    overlayL = {bmp: sbmp, ox, oyd: -oyUp, mpp: view.mpp, ppb: 1};
+  }
+  lastHadLabels = !!COMMON;
+}
+
+async function settleClassic(my) {   // posters: one pane, labels baked in
+  const view = camView();
+  const {roadDatas, tierDatas} = await gatherView(view, curZoom());
+  if (!COMMON) {
+    await Promise.race([commonReady, new Promise(r => setTimeout(r, 150))]);
+  }
+  if (my !== seq) return;
+  const r = renderPane(CFG, view, roadDatas, tierDatas, COMMON, star);
+  lastHadLabels = !!COMMON;
+  const bmp = await rasterBitmap(r);
+  if (my !== seq) return;
+  const [ox, oyUp] = viewOrigin(view);
+  baseL = {bmp, ox, oyd: -oyUp, mpp: view.mpp, ppb: 1};
+  overlayL = chromeL = snapL = null;
+}
+
+async function settle() {
+  const my = ++seq;
+  const fail0 = loadFailures;
+  clearTimeout(busyTimer);
+  if (MODE === "aerial" || CLASSIC) {
+    // dim the stale pane, but only once loading takes noticeable time
+    busyTimer = setTimeout(() => {
+      if (my === seq) map.classList.add("busy");
+    }, 150);
+  }
+  if (MODE === "aerial") await settleAerial(my);
+  else if (CLASSIC) await settleClassic(my);
+  else await buildOverlay(my);
+  if (my !== seq) return;
+  await buildChrome(my);
+  if (my !== seq) return;
   clearTimeout(busyTimer);
   map.classList.remove("busy");
-  if (loadFailures > fail0) {
+  map.classList.toggle("photo", MODE === "aerial");
+  requestFrame();
+  let incomplete = false;
+  if (MODE === "map" && !CLASSIC) {
+    const view = camView();
+    for (const [tx, ty] of visibleTiles(view).list) {
+      const t = tiles.get(tileKey(view.mpp, tx, ty));
+      if (t && t.incomplete) incomplete = true;
+    }
+  }
+  if (loadFailures > fail0 || incomplete) {
     retryShown = true;
     msgEl.innerHTML = "Some map data failed to load — " +
         '<a href="#" id="retry">retry</a>';
     document.getElementById("retry").addEventListener("click", e => {
       e.preventDefault();
-      show();
+      for (const [key, t] of [...tiles]) {
+        if (t.incomplete) tiles.delete(key);
+      }
+      refresh();
     });
   } else if (retryShown) {
     retryShown = false;
     msgEl.textContent = "";
   }
   clearTimeout(prefetchTimer);
-  if (MODE === "map") {
-    prefetchTimer = setTimeout(() => prefetchNeighbors(my), 400);
+  if (MODE === "map" && !CLASSIC) {
+    prefetchTimer = setTimeout(() => prefetchRing(my), 400);
   }
+  updateUI();
+}
+
+// a settle may have gone out unlabeled while the label data was still in
+// flight; settle again once labels are available
+commonReady.then(() => {
+  if (COMMON && !lastHadLabels) scheduleSettle(0);
+});
+
+// warm a one-tile ring around the viewport once the view has settled, so
+// the next drag reveals rendered tiles instead of blank land
+function prefetchRing(my) {
+  if (seq !== my || MODE !== "map" || CLASSIC) return;
+  const view = camView();
+  const mpp = view.mpp, zoom = curZoom();
+  const {list, ox, oyd} = visibleTiles(view);
+  const have = new Set(list.map(([tx, ty]) => tx + "," + ty));
+  const tx0 = Math.floor(ox / TILE), ty0 = Math.floor(oyd / TILE);
+  const tx1 = Math.floor((ox + view.w - 1) / TILE);
+  const ty1 = Math.floor((oyd + view.h - 1) / TILE);
+  for (let ty = ty0 - 1; ty <= ty1 + 1; ty++) {
+    for (let tx = tx0 - 1; tx <= tx1 + 1; tx++) {
+      if (!have.has(tx + "," + ty)) startTile(mpp, zoom, tx, ty);
+    }
+  }
+}
+
+function updateUI() {
+  const [zoom, mpp] = CFG.zooms[ZI];
   const R = 6378137;
-  const lon = (CFG.cx + I * CFG.w * 0.6 * mpp) / R * 180 / Math.PI;
-  const lat = (2 * Math.atan(Math.exp((CFG.cy + J * CFG.w * 0.6 * mpp) / R)) -
-               Math.PI / 2) * 180 / Math.PI;
+  const lon = camX / R * 180 / Math.PI;
+  const lat = (2 * Math.atan(Math.exp(camY / R)) - Math.PI / 2) *
+      180 / Math.PI;
   const ns = lat >= 0 ? "N" : "S", ew = lon >= 0 ? "E" : "W";
   where.textContent =
       `Center: ${Math.abs(lat).toFixed(3)}°${ns}, ` +
       `${Math.abs(lon).toFixed(3)}°${ew} · ` +
       `zoom level ${ZI + 1} of ${CFG.zooms.length}`;
-  map.alt = (MODE === "aerial" ? "Aerial photo. " : "Street map. ") +
-      where.textContent;
+  map.setAttribute("aria-label",
+      (MODE === "aerial" ? "Aerial photo. " : "Street map. ") +
+      where.textContent);
+  document.getElementById("dlgif").textContent =
+      "Save as " + (MODE === "aerial" ? "PNG" : "GIF");
   let base = `?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}&z=${zoom}`;
   if (mpp !== MPP0[ZI]) base += `&mpp=${mpp}`;
   if (star) {
@@ -494,6 +924,7 @@ async function show() {
     link += `&w=${CFG.w}&h=${CFG.h}`;
   }
   document.getElementById("permalink").href = link;
+  document.getElementById("toclassic").href = "classic.html" + link;
   try {   // keep the address bar sharable: reload/back preserve the view
     if (location.search !== link) history.replaceState(null, "", link);
   } catch (e) { /* file:// etc. */ }
@@ -511,76 +942,33 @@ async function show() {
   vaer.style.fontWeight = MODE === "aerial" ? "bold" : "normal";
 }
 
-// a pane may have gone out unlabeled while the label data was still in
-// flight; repaint it once labels are available
-commonReady.then(() => {
-  if (COMMON && !lastHadLabels) show();
+// --- export: render the current view in one piece, on demand --------------
+async function buildExport() {
+  const view = camView();
+  if (MODE === "aerial") {
+    const {cv, ctx} = await renderAerial(view);
+    await commonReady;
+    if (COMMON) bakeAerialChrome(view, ctx);
+    const blob = await new Promise(res => cv.toBlob(res, "image/png"));
+    return {blob, ext: "png"};
+  }
+  const {roadDatas, tierDatas} = await gatherView(view, curZoom());
+  await commonReady;
+  const r = renderPane(CFG, view, roadDatas, tierDatas, COMMON, star);
+  const gif = encodeGIF(view.w * 2, view.h * 2,
+                        scale2x(toIndexed(r), view.w, view.h));
+  return {blob: new Blob([gif], {type: "image/gif"}), ext: "gif"};
+}
+document.getElementById("dlgif").addEventListener("click", async e => {
+  e.preventDefault();
+  const {blob, ext} = await buildExport();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "cartopolis." + ext;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
 });
-
-function clampIJ() {   // keep the pane center inside the baked region
-  const [, mpp] = CFG.zooms[ZI];
-  const step = CFG.w * 0.6 * mpp;
-  I = Math.max((CFG.region[0] - CFG.cx) / step,
-      Math.min((CFG.region[2] - CFG.cx) / step, I));
-  J = Math.max((CFG.region[1] - CFG.cy) / step,
-      Math.min((CFG.region[3] - CFG.cy) / step, J));
-}
-// warm the eight neighbor panes' chunks once the current pane has
-// settled, so the next pan renders without waiting on the network
-let prefetchTimer = 0;
-function prefetchNeighbors(myseq) {
-  if (seq !== myseq) return;
-  if (CFG.w * CFG.h > 2e6) return;   // poster runs: don't warm 8 more
-
-  const [zoom, mpp] = CFG.zooms[ZI];
-  for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1],
-                          [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-    for (const f of filesFor(CFG, paneView(CFG, I + di, J + dj, mpp), zoom)) {
-      loadChunk(f);
-    }
-  }
-}
-
-function pan(di, dj) {
-  I += di;
-  J += dj;
-  clampIJ();
-  show();
-}
-function zoomTo(k) {
-  const Z2 = Math.max(0, Math.min(CFG.zooms.length - 1, k));
-  if (Z2 === ZI) return;
-  const s = CFG.zooms[ZI][1] / CFG.zooms[Z2][1];
-  I = I * s;
-  J = J * s;
-  ZI = Z2;
-  clampIJ();
-  updateLadder();
-  show();
-}
-function zoom(dl) { zoomTo(ZI + dl); }
-
-// re-center on a map pixel (MapQuest's "click on the map to re-center"),
-// optionally changing zoom by dz around that point
-function recenterOn(px, py, dz) {
-  const [, mpp] = CFG.zooms[ZI];
-  const view = paneView(CFG, I, J, mpp);
-  const mx = view.x0 + px * mpp, my = view.y1 - py * mpp;
-  if (dz) {
-    ZI = Math.max(0, Math.min(CFG.zooms.length - 1, ZI + dz));
-    updateLadder();
-  }
-  const step = CFG.w * 0.6 * CFG.zooms[ZI][1];
-  I = (mx - CFG.cx) / step;
-  J = (my - CFG.cy) / step;
-  clampIJ();
-  show();
-}
-function mapPixel(clientX, clientY) {   // event position -> pane pixel
-  const r = map.getBoundingClientRect();
-  return [(clientX - r.left) * CFG.w / r.width,
-          (clientY - r.top) * CFG.h / r.height];
-}
 
 // the zoom ladder under the map: one cell per level, coarsest on the left
 const lcells = [];
@@ -592,7 +980,7 @@ const lcells = [];
     c.title = `zoom level ${k + 1}`;
     c.setAttribute("role", "button");
     c.setAttribute("aria-label", `zoom level ${k + 1}`);
-    c.addEventListener("click", () => zoomTo(k));
+    c.addEventListener("click", () => changeZoom(k));
     box.appendChild(c);
     lcells[k] = c;
   }
@@ -604,13 +992,19 @@ updateLadder();
 for (const b of document.querySelectorAll("button[data-p]")) {
   b.addEventListener("click", () => pan(...b.dataset.p.split(",").map(Number)));
 }
+function setMode(m) {
+  if (MODE === m) return;
+  MODE = m;
+  baseL = overlayL = chromeL = snapL = null;
+  refresh();
+}
 document.getElementById("vmap").addEventListener("click", e => {
   e.preventDefault();
-  if (MODE !== "map") { MODE = "map"; show(); }
+  setMode("map");
 });
 document.getElementById("vaer").addEventListener("click", e => {
   e.preventDefault();
-  if (MODE !== "aerial") { MODE = "aerial"; show(); }
+  setMode("aerial");
 });
 document.getElementById("zin").addEventListener("click", () => zoom(1));
 document.getElementById("zout").addEventListener("click", () => zoom(-1));
@@ -641,45 +1035,30 @@ addEventListener("keydown", e => {
   }
 });
 
-// Full Screen tracks the window: re-fit the pane on resize, keeping the
-// geographic center (I/J are in pane steps, which scale with CFG.w)
+// Full Screen tracks the window: re-fit the pane on resize; the camera
+// keeps the geographic center
 if (FULL) {
   let rsTimer = 0;
   addEventListener("resize", () => {
     clearTimeout(rsTimer);
     rsTimer = setTimeout(() => {
-      const w0 = CFG.w;
       [CFG.w, CFG.h] = fullSize();
-      map.width = CFG.w;
-      map.height = CFG.h;
-      I = I * w0 / CFG.w;
-      J = J * w0 / CFG.w;
-      clampIJ();
-      show();
+      fitCanvas();
+      overlayL = chromeL = null;
+      clampCam();
+      refresh();
     }, 200);
   });
 }
 
-// mouse on the map: click re-centers (deferred, so a double-click doesn't
-// re-center twice), double-click zooms in on the point, wheel zooms
-let clickTimer = 0, wheelLock = 0;
-map.addEventListener("click", e => {
-  if (e.detail > 1) return;             // part of a double-click
-  const [px, py] = mapPixel(e.clientX, e.clientY);
-  clearTimeout(clickTimer);
-  clickTimer = setTimeout(() => recenterOn(px, py, 0), 250);
-});
-map.addEventListener("dblclick", e => {
-  e.preventDefault();
-  clearTimeout(clickTimer);
-  const [px, py] = mapPixel(e.clientX, e.clientY);
-  recenterOn(px, py, 1);
-});
+// wheel zooms a level about the cursor, throttled to one step per gesture
+let wheelLock = 0;
 map.addEventListener("wheel", e => {
   e.preventDefault();
   if (e.timeStamp - wheelLock < 250) return;
   wheelLock = e.timeStamp;
-  zoom(e.deltaY < 0 ? 1 : -1);
+  const [px, py] = mapPixel(e.clientX, e.clientY);
+  zoomAt(px, py, e.deltaY < 0 ? 1 : -1);
 }, {passive: false});
 
 // search: places beat streets, exact beats prefix beats substring, closer
@@ -700,12 +1079,13 @@ function jumpTo(m) {
   if (zi < 0) zi = CFG.zooms.length - 1;
   ZI = zi;
   updateLadder();
-  const step = CFG.w * 0.6 * CFG.zooms[ZI][1];
-  I = (m.x - CFG.cx) / step;
-  J = (m.y - CFG.cy) / step;
+  camX = m.x;
+  camY = m.y;
   star = [m.x, m.y];
-  clampIJ();
-  show();
+  clampCam();
+  glide = inertia = null;
+  snapL = overlayL = null;
+  refresh();
 }
 async function search(qraw) {
   const fold = v => v.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
@@ -721,8 +1101,6 @@ async function search(qraw) {
     msgEl.textContent = "Search is unavailable right now — try again.";
     return;
   }
-  const curStep = CFG.w * 0.6 * CFG.zooms[ZI][1];
-  const curX = CFG.cx + I * curStep, curY = CFG.cy + J * curStep;
   const found = [];
   for (const row of GAZ) {
     const [sid, kind, kx, ky] = row;
@@ -739,7 +1117,7 @@ async function search(qraw) {
     if (tier === 3) continue;
     const x = kx * CFG.q, y = ky * CFG.q;
     const score = tier * 1e15 + kind * 1e13 +
-        (x - curX) ** 2 + (y - curY) ** 2;
+        (x - camX) ** 2 + (y - camY) ** 2;
     found.push({kind, name, ctx, x, y, tier, score});
   }
   found.sort((a, b) => a.score - b.score);
@@ -802,37 +1180,7 @@ document.getElementById("sform").addEventListener("submit", e => {
   e.preventDefault();
   search(document.getElementById("q").value);
 });
-
-// touch: tap re-centers, double-tap zooms in on the point, two-finger tap
-// zooms out, swipe pans (preventDefault keeps synthetic clicks away)
-let tx = null, ty = null, twoFinger = false, lastTap = 0, tapTimer = 0;
-map.addEventListener("touchstart", e => {
-  twoFinger = e.touches.length > 1;
-  tx = e.touches[0].clientX; ty = e.touches[0].clientY;
-}, {passive: true});
-map.addEventListener("touchend", e => {
-  if (tx === null || e.touches.length > 0) return;
-  e.preventDefault();
-  const ex = e.changedTouches[0].clientX, ey = e.changedTouches[0].clientY;
-  const dx = ex - tx, dy = ey - ty;
-  tx = ty = null;
-  if (Math.abs(dx) < 30 && Math.abs(dy) < 30) {
-    if (twoFinger) { zoom(-1); return; }
-    const [px, py] = mapPixel(ex, ey);
-    clearTimeout(tapTimer);
-    if (e.timeStamp - lastTap < 350) {
-      lastTap = 0;
-      recenterOn(px, py, 1);
-    } else {
-      lastTap = e.timeStamp;
-      tapTimer = setTimeout(() => recenterOn(px, py, 0), 350);
-    }
-  } else if (!twoFinger) {
-    if (Math.abs(dx) > Math.abs(dy)) pan(dx < 0 ? 1 : -1, 0);
-    else pan(0, dy < 0 ? -1 : 1);
-  }
-}, {passive: false});
-show();
+refresh();
 </script>
 </body>
 </html>

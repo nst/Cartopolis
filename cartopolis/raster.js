@@ -34,18 +34,27 @@ function rint(v) {                   // numpy round-half-even (view transform)
 function Raster(w, h) {
   this.w = w;
   this.h = h;
+  this.sx = 0;    // integer blit shift: drawn pixels land at (x+sx, y+sy).
+  this.sy = 0;    // Lets callers rasterize a feature in its own anchored
+                  // frame (identical float math in every view) and place
+                  // the result on the pane — see renderGeometry.
   this.px = new Int32Array(w * h);
 }
 
 Raster.prototype.fill = function (ink) { this.px.fill(ink); };
 
 Raster.prototype.point = function (x, y, ink) {
+  x += this.sx;
+  y += this.sy;
   if (x >= 0 && x < this.w && y >= 0 && y < this.h) {
     this.px[y * this.w + x] = ink;
   }
 };
 
 Raster.prototype.hline = function (x0, y, x1, ink) {   // hline32: no swap
+  x0 += this.sx;
+  x1 += this.sx;
+  y += this.sy;
   if (y < 0 || y >= this.h) return;
   if (x0 < 0) x0 = 0; else if (x0 >= this.w) return;
   if (x1 < 0) return; else if (x1 >= this.w) x1 = this.w - 1;
@@ -107,8 +116,8 @@ Raster.prototype.polygonGeneric = function (edges, ink) {
     if (e.ymin === e.ymax) { this.hline(e.xmin, e.ymin, e.xmax, ink); continue; }
     table.push(e);
   }
-  if (ymin < 0) ymin = 0;
-  if (ymax > this.h) ymax = this.h;
+  if (ymin < -this.sy) ymin = -this.sy;              // clip in drawing
+  if (ymax > this.h - this.sy) ymax = this.h - this.sy;   // coordinates
 
   // C computes (y - y0) * dx + x0 as a fused multiply-add (clang contracts
   // it; Pillow's macOS wheels ship that way). int * float32 is exact in
@@ -276,17 +285,41 @@ function hexInk(hex) {
   return parseInt(hex.slice(1), 16);
 }
 
+// The view origin as integer world pixels (x0/y1 are snapped to multiples
+// of mpp). Rounding happens in world-pixel space and the origin is
+// subtracted afterwards, so rasterization is translation-invariant: the
+// same feature lands on the same jagged pixels in every view (or cached
+// tile) that contains it.
+function viewOrigin(view) {
+  return [Math.round(view.x0 / view.mpp), Math.round(view.y1 / view.mpp)];
+}
+
 function toPixels(flat, view) {   // mercator -> integer px, consecutive dedup
+  const [ox, oy] = viewOrigin(view);
   const pts = [];
   let lx = null, ly = null;
   for (let k = 0; k < flat.length; k += 2) {
-    const x = rint((flat[k] - view.x0) / view.mpp);
-    const y = rint((view.y1 - flat[k + 1]) / view.mpp);
+    const x = rint(flat[k] / view.mpp) - ox;
+    const y = oy - rint(flat[k + 1] / view.mpp);
+    if (x !== lx || y !== ly) { pts.push([x, y]); lx = x; ly = y; }
+  }
+  return pts;
+}
+
+// mercator -> integer world pixels (y down), consecutive dedup — the
+// view-independent coordinates that anchored rasterization draws in
+function toWorldPixels(flat, mpp) {
+  const pts = [];
+  let lx = null, ly = null;
+  for (let k = 0; k < flat.length; k += 2) {
+    const x = rint(flat[k] / mpp);
+    const y = -rint(flat[k + 1] / mpp);
     if (x !== lx || y !== ly) { pts.push([x, y]); lx = x; ly = y; }
   }
   return pts;
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { Raster, toPixels, hexInk, rint, dashRuns };
+  module.exports = { Raster, toPixels, toWorldPixels, hexInk, rint, dashRuns,
+                     viewOrigin };
 }

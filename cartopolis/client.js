@@ -3,10 +3,12 @@
 // GIF encoder. Works in node (loader = fs read) and the browser (fetch).
 "use strict";
 
-/* global Raster, hexInk, toPixels, dashRuns, rint, websafeIndex, encodeGIF */
+/* global Raster, hexInk, toPixels, toWorldPixels, dashRuns, rint,
+   websafeIndex, viewOrigin, encodeGIF */
 const deps = typeof module !== "undefined"
   ? { ...require("./raster.js"), ...require("./gifenc.js") }
-  : { Raster, hexInk, toPixels, dashRuns, rint, websafeIndex, encodeGIF };
+  : { Raster, hexInk, toPixels, toWorldPixels, dashRuns, rint, websafeIndex,
+      viewOrigin, encodeGIF };
 
 const MARGIN_PX = 8;   // matches View.onscreen_mask's cull margin
 
@@ -14,11 +16,14 @@ function boostFor(mpp) {   // street-level width boost, like render()
   return mpp <= 3 ? 2 : (mpp <= 6 ? 1 : 0);
 }
 
+// pane views snap to the world pixel grid (x0/y1 are integer multiples of
+// mpp), the precondition of toPixels' translation invariance
 function paneView(cfg, i, j, mpp) {
   const step = cfg.w * 0.6 * mpp;
   const cx = cfg.cx + i * step, cy = cfg.cy + j * step;
-  return { x0: cx - cfg.w / 2 * mpp, y1: cy + cfg.h / 2 * mpp,
-           mpp, w: cfg.w, h: cfg.h };
+  const ox = Math.round(cx / mpp) - (cfg.w >> 1);
+  const oy = Math.round(cy / mpp) + (cfg.h >> 1);
+  return { x0: ox * mpp, y1: oy * mpp, mpp, w: cfg.w, h: cfg.h };
 }
 
 function cellsFor(view, cell) {     // cell ids covering the pane + margin
@@ -240,16 +245,48 @@ function collect(tierDatas, key) {
   return [...seen.keys()].sort((a, b) => a - b).map(id => seen.get(id));
 }
 
-// the full painter's order of a map pane (labels and chrome follow in
-// labelPass/chromePass when the label data is in).
+// the geometry half of the painter's order — everything below the labels.
+// Because the view transform rounds in world-pixel space, this render is
+// translation-invariant and its output cacheable per world-aligned tile.
 // Road chunks are zoom-invariant; tierDatas hold the current zoom's
 // pre-simplified polygon/line layers (only the ones drawn at that zoom).
-function renderPane(cfg, view, roadDatas, tierDatas, common, star) {
+function renderGeometry(cfg, view, roadDatas, tierDatas) {
   const r = new deps.Raster(view.w, view.h);
   const C = name => deps.hexInk(cfg.colors[name]);
   const landInk = C("land");
   r.fill(landInk);
-  const px = flat => deps.toPixels(flat, view);
+  // Features rasterize in world pixels relative to their own first vertex
+  // and land on the pane through the raster's integer shift. Anchoring the
+  // float32 span arithmetic to the feature (not the view) makes wide lines
+  // and polygon fills bit-identical in every view or tile that draws them
+  // — the invariance the tile cache (and tile_check.js) relies on.
+  const [vox, voy] = deps.viewOrigin(view);
+  const wpx = flat => deps.toWorldPixels(flat, view.mpp);
+  const anchored = (ax, ay, fn) => {
+    r.sx = ax - vox;
+    r.sy = ay + voy;
+    fn();
+    r.sx = r.sy = 0;
+  };
+  const rel = (pts, ax, ay) => pts.map(([x, y]) => [x - ax, y - ay]);
+  const fillPoly = (pts, ink) => {
+    const [ax, ay] = pts[0];
+    anchored(ax, ay, () => r.fillPolygon(rel(pts, ax, ay), ink));
+  };
+  const poly = (pts, ink, wd, joint) => {
+    const [ax, ay] = pts[0];
+    anchored(ax, ay, () => r.polyline(rel(pts, ax, ay), ink, wd, joint));
+  };
+  // dash cuts are computed and truncated in world-pixel space, each piece
+  // anchored at its own start — Math.trunc is not shift-invariant around
+  // zero, so cutting view-local floats would misplace edge dashes
+  const dashes = (pts, ink, on, off, wd) => {
+    for (const [a, b] of deps.dashRuns(pts, on, off)) {
+      const ax = Math.trunc(a[0]), ay = Math.trunc(a[1]);
+      anchored(ax, ay, () => r.dashSegment([0, 0],
+          [Math.trunc(b[0]) - ax, Math.trunc(b[1]) - ay], ink, wd));
+    }
+  };
 
   // rows flagged 0 fail the speck cull of their shared tier's COARSER
   // zoom; hide them only when rendering that zoom
@@ -258,19 +295,14 @@ function renderPane(cfg, view, roadDatas, tierDatas, common, star) {
   const drawPolys = (key, ink) => {
     for (const row of collect(tierDatas, key)) {
       if (coarseHidden(row)) continue;
-      const ext = px(row[1]);
+      const ext = wpx(row[1]);
       if (ext.length >= 3) {
-        r.fillPolygon(ext, ink);
+        fillPoly(ext, ink);
         for (let k = 2; k < row.length; k++) {
-          const hole = px(row[k]);
-          if (hole.length >= 3) r.fillPolygon(hole, landInk);
+          const hole = wpx(row[k]);
+          if (hole.length >= 3) fillPoly(hole, landInk);
         }
       }
-    }
-  };
-  const dashes = (pts, ink, on, off, wd) => {
-    for (const [a, b] of deps.dashRuns(pts, on, off)) {
-      r.dashSegment(a, b, ink, wd);
     }
   };
 
@@ -280,28 +312,28 @@ function renderPane(cfg, view, roadDatas, tierDatas, common, star) {
   drawPolys("water", C("water"));
   for (const [, big, , flat] of collect(tierDatas, "rivers")) {
     if (!big && view.mpp > cfg.streamMpp) continue;   // streams: z9+ only
-    const pts = px(flat);
-    if (pts.length >= 2) r.polyline(pts, C("river"), big ? 2 : 1, "curve");
+    const pts = wpx(flat);
+    if (pts.length >= 2) poly(pts, C("river"), big ? 2 : 1, "curve");
   }
   for (const row of collect(tierDatas, "ferries")) {
     if (coarseHidden(row)) continue;
-    const pts = px(row[1]);
+    const pts = wpx(row[1]);
     if (pts.length >= 2) dashes(pts, C("ferry"), 5, 5, 1);
   }
   drawPolys("buildings", C("building"));
   for (const [, lvl, flat] of collect(tierDatas, "borders")) {
-    const pts = px(flat);
+    const pts = wpx(flat);
     if (pts.length >= 2) dashes(pts, C("boundary"), 6, 4, lvl <= 2 ? 2 : 1);
   }
   for (const row of collect(tierDatas, "paths")) {
     if (coarseHidden(row)) continue;
-    const pts = px(row[1]);
+    const pts = wpx(row[1]);
     if (pts.length >= 2) dashes(pts, C("path"), 3, 3, 1);
   }
   const railPts = collect(tierDatas, "rail")
       .filter(row => !coarseHidden(row))
-      .map(row => px(row[1])).filter(p => p.length >= 2);
-  for (const pts of railPts) r.polyline(pts, C("rail"), 3, "curve");
+      .map(row => wpx(row[1])).filter(p => p.length >= 2);
+  for (const pts of railPts) poly(pts, C("rail"), 3, "curve");
   for (const pts of railPts) dashes(pts, C("halo"), 4, 4, 1);
 
   const boost = boostFor(view.mpp);
@@ -311,28 +343,42 @@ function renderPane(cfg, view, roadDatas, tierDatas, common, star) {
     const rows = [];
     for (const data of roadDatas) {
       for (const row of data[cls] || []) {
-        const pts = px(row[3]);
+        const pts = wpx(row[3]);
         if (pts.length >= 2) rows.push(pts);
       }
     }
     for (const [col, wd] of [[cCol, cW + boost], [fCol, fW + boost]]) {
       const ink = deps.hexInk(col);
-      for (const pts of rows) r.polyline(pts, ink, wd, "curve");
+      for (const pts of rows) poly(pts, ink, wd, "curve");
     }
   }
   for (const [, cls, flat] of collect(tierDatas, "tunnels")) {
     if (view.mpp > cfg.style[cls][4]) continue;
-    const pts = px(flat);
+    const pts = wpx(flat);
     if (pts.length >= 2) {
       dashes(pts, deps.hexInk(cfg.style[cls][2]), 8, 5,
              cfg.style[cls][3] + boost);
     }
   }
+  return r;
+}
+
+// the full pane: geometry, then labels and chrome when the label data is in
+function renderPane(cfg, view, roadDatas, tierDatas, common, star) {
+  const r = renderGeometry(cfg, view, roadDatas, tierDatas);
   if (common) {
     labelPass(cfg, view, r, roadDatas, tierDatas, common, star);
     chromePass(cfg, view, r, common);
   }
   return r;
+}
+
+// world-aligned 256px tiles: tile (tx, ty) covers world pixels
+// [tx*TILE, (tx+1)*TILE) x [ty*TILE, (ty+1)*TILE), y down
+const TILE = 256;
+
+function tileView(mpp, tx, ty) {
+  return { x0: tx * TILE * mpp, y1: -ty * TILE * mpp, mpp, w: TILE, h: TILE };
 }
 
 // --- labels: glyph masks baked by FreeType at export, typeset here ----------
@@ -424,8 +470,9 @@ function labelPass(cfg, view, r, roadDatas, tierDatas, common, star) {
   const C = n => deps.hexInk(cfg.colors[n]);
   const label = C("label"), halo = C("halo");
   const px = flat => deps.toPixels(flat, view);
-  const pxPt = (mx, my) => [deps.rint((mx - view.x0) / view.mpp),
-                            deps.rint((view.y1 - my) / view.mpp)];
+  const [vox, voy] = deps.viewOrigin(view);
+  const pxPt = (mx, my) => [deps.rint(mx / view.mpp) - vox,
+                            voy - deps.rint(my / view.mpp)];
 
   const taken = [];
   const fits = b => {
@@ -778,6 +825,7 @@ function scale2x(idx, w, h) {       // integer 2x upscale, NEAREST
 if (typeof module !== "undefined") {
   module.exports = { paneView, filesFor, parseRoadChunk,
                      parseTierChunk, parseBigFeature, renderPane,
+                     renderGeometry, labelPass, chromePass, tileView, TILE,
                      toIndexed, scale2x,
                      packOf, bigPackOf, packEntry };
 }
