@@ -89,6 +89,66 @@ body.fullmode { margin: 6px; }
 Street</div>
 <canvas id="map" width="700" height="820" role="img" aria-label="map"></canvas>
 </div>
+<script>
+// size the pane before anything paints — the canvas's HTML width/height
+// are placeholders, and letting them show flashes a wrong-sized frame.
+// Deep links, MapQuest-style:
+// ?lat=..&lon=..&z=..[&mpp=..][&star=lat,lon][&w=..&h=..][&full=1]
+const map = document.getElementById("map");
+const URLP = new URLSearchParams(location.search);
+const FULL = URLP.get("full") === "1";
+// horizontal chrome around the pane, defined once as --chrome in the CSS
+const CHROME = parseFloat(
+    getComputedStyle(document.documentElement).getPropertyValue("--chrome"));
+// fullmode horizontal chrome: 2*(6 body.fullmode margin + 1 canvas
+// border), plus 6 px of slack for scrollbars and rounding
+const FULL_CHROME = 2 * (6 + 1) + 6;
+// pane size that fills the window: the height of the chrome above the
+// pane is measured, not accounted for; 18 covers the canvas border, the
+// maprow and body bottom margins, and a little slack
+function fullSize() {
+  const top = map.getBoundingClientRect().top + scrollY;
+  return [Math.max(280, Math.min(1600, innerWidth - FULL_CHROME)),
+          Math.max(280, Math.min(1600, innerHeight - top - 18))];
+}
+// display sizes: config stays at the canonical parity pane (350x410);
+// the page picks a comfortable default per device
+const SIZE_NORMAL = [520, 580];
+function fitCanvas() {   // 2x backing store, displayed at 1x CSS pixels
+  map.width = CFG.w * 2;
+  map.height = CFG.h * 2;
+  map.style.width = CFG.w + "px";
+}
+{
+  // &w=/&h= accept poster sizes: the saved GIF is 2x the pane, so
+  // w=4000&h=3000 downloads an 8000x6000 poster
+  const pw = parseInt(URLP.get("w"), 10), ph = parseInt(URLP.get("h"), 10);
+  if (FULL) {
+    document.body.classList.add("fullmode");
+    [CFG.w, CFG.h] = fullSize();
+  } else if (pw || ph) {
+    if (pw) CFG.w = Math.max(64, Math.min(4000, pw));
+    if (ph) CFG.h = Math.max(64, Math.min(4000, ph));
+  } else {
+    if (matchMedia("(max-width: 600px)").matches) {
+      // phones: render at the size that #map's max-width clamp will
+      // display 1:1, so the bitmap labels stay crisp instead of being
+      // downscaled
+      CFG.w = Math.max(280, Math.min(520, innerWidth - CHROME));
+      CFG.h = Math.max(380, Math.min(660, Math.round(innerHeight * 0.62)));
+    } else {
+      // desktop: the classic pane, shrunk once at load if the window
+      // can't show it 1:1 (CSS downscaling would blur the pixels);
+      // 56 px of breathing room beyond the chrome, and 220 is the
+      // banner + search + links + ladder above the pane plus ~80 px
+      // of the same breathing room
+      CFG.w = Math.max(280, Math.min(SIZE_NORMAL[0], innerWidth - CHROME - 56));
+      CFG.h = Math.max(380, Math.min(SIZE_NORMAL[1], innerHeight - 220));
+    }
+  }
+  fitCanvas();
+}
+</script>
 <div id="printnote">Cartopolis &mdash; Map data &copy; OpenStreetMap contributors</div>
 <p class="note help">
 <b>Usage:</b> Drag the map to pan (the arrow keys work too);
@@ -110,7 +170,6 @@ Best viewed in Netscape Navigator 4.</p>
 <script src="gifenc.js"></script>
 <script src="client.js"></script>
 <script>
-const map = document.getElementById("map");
 const ctx2d = map.getContext("2d");
 const msgEl = document.getElementById("msg");
 const matchesBox = document.getElementById("matches");
@@ -253,29 +312,8 @@ async function gatherView(view, zoom) {
   return {roadDatas, tierDatas};
 }
 
-// deep links, MapQuest-style:
-// ?lat=..&lon=..&z=..[&mpp=..][&star=lat,lon][&w=..&h=..][&full=1]
-const URLP = new URLSearchParams(location.search);
 const MPP0 = CFG.zooms.map(z => z[1]);   // baked scales, before any &mpp=
 let MODE = URLP.get("aerial") === "1" ? "aerial" : "map";
-const FULL = URLP.get("full") === "1";
-// horizontal chrome around the pane, defined once as --chrome in the CSS
-const CHROME = parseFloat(
-    getComputedStyle(document.documentElement).getPropertyValue("--chrome"));
-// fullmode horizontal chrome: 2*(6 body.fullmode margin + 1 canvas
-// border), plus 6 px of slack for scrollbars and rounding
-const FULL_CHROME = 2 * (6 + 1) + 6;
-// pane size that fills the window: the height of the chrome above the
-// pane is measured, not accounted for; 18 covers the canvas border, the
-// maprow and body bottom margins, and a little slack
-function fullSize() {
-  const top = map.getBoundingClientRect().top + scrollY;
-  return [Math.max(280, Math.min(1600, innerWidth - FULL_CHROME)),
-          Math.max(280, Math.min(1600, innerHeight - top - 18))];
-}
-// display sizes: config stays at the canonical parity pane (350x410);
-// the page picks a comfortable default per device
-const SIZE_NORMAL = [520, 580];
 const R = 6378137;                       // Web Mercator sphere radius
 function mercPt(lat, lon) {
   return [R * lon * Math.PI / 180,
@@ -285,39 +323,7 @@ function invMerc(x, y) {                 // Mercator meters -> [lat, lon]
   return [(2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) * 180 / Math.PI,
           x / R * 180 / Math.PI];
 }
-function fitCanvas() {   // 2x backing store, displayed at 1x CSS pixels
-  map.width = CFG.w * 2;
-  map.height = CFG.h * 2;
-  map.style.width = CFG.w + "px";
-}
 {
-  // &w=/&h= accept poster sizes: the saved GIF is 2x the pane, so
-  // w=4000&h=3000 downloads an 8000x6000 poster
-  const pw = parseInt(URLP.get("w"), 10), ph = parseInt(URLP.get("h"), 10);
-  if (FULL) {
-    document.body.classList.add("fullmode");
-    [CFG.w, CFG.h] = fullSize();
-  } else if (pw || ph) {
-    if (pw) CFG.w = Math.max(64, Math.min(4000, pw));
-    if (ph) CFG.h = Math.max(64, Math.min(4000, ph));
-  } else {
-    if (matchMedia("(max-width: 600px)").matches) {
-      // phones: render at the size that #map's max-width clamp will
-      // display 1:1, so the bitmap labels stay crisp instead of being
-      // downscaled
-      CFG.w = Math.max(280, Math.min(520, innerWidth - CHROME));
-      CFG.h = Math.max(380, Math.min(660, Math.round(innerHeight * 0.62)));
-    } else {
-      // desktop: the classic pane, shrunk once at load if the window
-      // can't show it 1:1 (CSS downscaling would blur the pixels);
-      // 56 px of breathing room beyond the chrome, and 220 is the
-      // banner + search + links + ladder above the pane plus ~80 px
-      // of the same breathing room
-      CFG.w = Math.max(280, Math.min(SIZE_NORMAL[0], innerWidth - CHROME - 56));
-      CFG.h = Math.max(380, Math.min(SIZE_NORMAL[1], innerHeight - 220));
-    }
-  }
-  fitCanvas();
   const pz = parseInt(URLP.get("z"), 10);
   const zi = CFG.zooms.findIndex(zz => zz[0] === pz);
   if (zi >= 0) ZI = zi;
