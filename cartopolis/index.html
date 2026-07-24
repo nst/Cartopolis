@@ -14,10 +14,10 @@ var COMMON_FETCH = fetch("labels_common.json" + V);
 var STRINGS_FETCH = fetch("strings.json" + V);
 </script>
 <style>
-/* horizontal page chrome around the pane: 2*(16 body margin + 2 frame
-   border + 4 frame padding); the script reads it for its pane-size
-   formulas, so this is the only place the value lives */
-:root { --chrome: 44px; }
+/* horizontal page chrome around the pane: 2*(16 body margin + 1 canvas
+   border); the script reads it for its pane-size formulas, so this is
+   the only place the value lives */
+:root { --chrome: 34px; }
 body { margin: 16px; display: flex; flex-direction: column; align-items: center;
        font: 11px Arial, Helvetica, sans-serif; background: #fff; color: #000; }
 .banner { background: #003399; color: #fff; padding: 3px 8px;
@@ -30,7 +30,6 @@ body { margin: 16px; display: flex; flex-direction: column; align-items: center;
 .ladder .cell { width: 18px; height: 13px; background: #6699CC;
                 border: 1px solid #336; cursor: pointer; }
 .ladder .cell.cur { background: #CC0000; }
-.frame { background: #ccc; border: 2px outset #eee; padding: 4px; }
 #map { border: 1px solid #000; display: block; height: auto;
        max-width: calc(100vw - var(--chrome)); touch-action: none;
        cursor: crosshair; image-rendering: pixelated;
@@ -45,8 +44,8 @@ button { width: 24px; height: 24px; padding: 0; }
 #matches { margin: 4px 0; max-width: 640px; text-align: center; }
 #sizerow { max-width: 640px; text-align: center; line-height: 1.6; }
 #printnote { display: none; }
-/* Full Screen size: the pane fills the window; only the banner and the
-   help notes go — search, ladder, coordinates and links stay */
+/* Full Screen size: the pane fills the window; the banner and the help
+   notes go — search, ladder and links stay */
 body.fullmode { margin: 6px; }
 .fullmode .banner, .fullmode .note { display: none; }
 .fullmode .maprow { margin: 4px 0; }
@@ -56,11 +55,10 @@ body.fullmode { margin: 6px; }
   /* 16px stops iOS Safari from auto-zooming the page on focus */
   #sform input { font-size: 16px; } }
 @media print {
-  .banner, #sform, #msg, #matches, .ladder, #where, #sizerow,
+  .banner, #sform, #msg, #matches, .ladder, #sizerow,
   .note { display: none; }
   body { margin: 0; }
   .maprow { margin: 0; }
-  .frame { border: none; background: none; padding: 0; }
   #printnote { display: block; text-align: center; margin-top: 6px; }
 }
 </style>
@@ -89,12 +87,9 @@ body.fullmode { margin: 6px; }
 <div id="lcells"></div>
 <button id="zin" aria-label="Zoom in">+</button>
 Street</div>
-<div class="frame">
 <canvas id="map" width="700" height="820" role="img" aria-label="map"></canvas>
 </div>
-</div>
 <div id="printnote">Cartopolis &mdash; Map data &copy; OpenStreetMap contributors</div>
-<div id="where">loading&hellip;</div>
 <p class="note help">
 <b>Usage:</b> Drag the map to pan (the arrow keys work too);
 click the map to re-center; double-click (or double-tap) to zoom in;
@@ -117,7 +112,6 @@ Best viewed in Netscape Navigator 4.</p>
 <script>
 const map = document.getElementById("map");
 const ctx2d = map.getContext("2d");
-const where = document.getElementById("where");
 const msgEl = document.getElementById("msg");
 const matchesBox = document.getElementById("matches");
 // the camera: viewport center in Mercator meters + a discrete zoom level.
@@ -271,11 +265,11 @@ const CHROME = parseFloat(
 // fullmode chrome: --chrome with the 16 px body margin swapped for 6 on
 // both sides, plus 6 px of slack for scrollbars and rounding
 const FULL_CHROME = CHROME - 2 * (16 - 6) + 6;
-// pane size that fills the window; 200 adds the search form, links row
-// and ladder above the map plus the #where line below it
+// pane size that fills the window; 125 covers the search form, links
+// row and ladder above the map — nothing sits below it
 function fullSize() {
   return [Math.max(280, Math.min(1600, innerWidth - FULL_CHROME)),
-          Math.max(280, Math.min(1600, innerHeight - 200))];
+          Math.max(280, Math.min(1600, innerHeight - 125))];
 }
 // display sizes: config stays at the canonical parity pane (350x410);
 // the page picks a comfortable default per device
@@ -897,13 +891,11 @@ function updateUI() {
   const [zoom, mpp] = CFG.zooms[ZI];
   const [lat, lon] = invMerc(camX, camY);
   const ns = lat >= 0 ? "N" : "S", ew = lon >= 0 ? "E" : "W";
-  where.textContent =
-      `Center: ${Math.abs(lat).toFixed(3)}°${ns}, ` +
-      `${Math.abs(lon).toFixed(3)}°${ew} | ` +
-      `zoom level ${ZI + 1} of ${CFG.zooms.length}`;
   map.setAttribute("aria-label",
       (MODE === "aerial" ? "Aerial photo. " : "Street map. ") +
-      where.textContent);
+      `Center: ${Math.abs(lat).toFixed(3)}°${ns}, ` +
+      `${Math.abs(lon).toFixed(3)}°${ew} | ` +
+      `zoom level ${ZI + 1} of ${CFG.zooms.length}`);
   document.getElementById("dlgif").textContent =
       "Save as " + (MODE === "aerial" ? "PNG" : "GIF");
   let base = `?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}&z=${zoom}`;
