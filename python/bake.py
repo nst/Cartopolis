@@ -266,7 +266,7 @@ def accumulate(pbf, bbox):
     lost_water = set()
     precrop(pbf, cells, g)
     jobs = [(pbf, lo, la, g, cells_bbox) for la, lo in cells]
-    workers = min(4, os.cpu_count() or 1)
+    workers = min(8, os.cpu_count() or 1)   # ~1.5 GB peak per worker
     with ProcessPoolExecutor(max_workers=workers) as ex:
         for n, frag in enumerate(ex.map(_load_cell, jobs), 1):
             print(f"[{n}/{len(cells)}] cell done", flush=True)
