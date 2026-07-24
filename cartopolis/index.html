@@ -43,12 +43,12 @@ button { width: 24px; height: 24px; padding: 0; }
 .note { text-align: center; line-height: 1.6; }
 .help { max-width: 640px; text-align: left; }
 #matches { margin: 4px 0; max-width: 640px; text-align: center; }
+#sizerow { max-width: 640px; text-align: center; line-height: 1.6; }
 #printnote { display: none; }
-/* Full Screen size: the pane fills the window; only the frame, the
-   ladder, the coordinates line and the size/view/save links stay */
+/* Full Screen size: the pane fills the window; only the banner and the
+   help notes go — search, ladder, coordinates and links stay */
 body.fullmode { margin: 6px; }
-.fullmode .banner, .fullmode #sform, .fullmode #matches,
-.fullmode .note { display: none; }
+.fullmode .banner, .fullmode .note { display: none; }
 .fullmode .maprow { margin: 4px 0; }
 .fullmode #map { max-width: none; }
 @media (pointer: coarse) { button { width: 32px; height: 32px; }
@@ -74,27 +74,27 @@ body.fullmode { margin: 6px; }
 </form>
 <div id="msg"></div>
 <div id="matches"></div>
-<div class="maprow">
-<div class="frame">
-<canvas id="map" width="700" height="820" role="img" aria-label="map"></canvas>
-</div>
-<div class="ladder">Country
-<button id="zout" aria-label="Zoom out">&minus;</button>
-<div id="lcells"></div>
-<button id="zin" aria-label="Zoom in">+</button>
-Street</div>
-</div>
-<div id="printnote">Cartopolis &mdash; Map data &copy; OpenStreetMap contributors</div>
-<div id="where">loading&hellip;</div>
 <div id="sizerow">Map size:
 <a id="szn" href="">Normal</a> |
 <a id="szf" href="">Full Screen</a> &nbsp;&nbsp; View:
 <a id="vmap" href="">Map</a> |
 <a id="vaer" href="">Aerial Photo</a> &nbsp;&nbsp;
-<a id="dlgif" href="#">Save as GIF</a></div>
-<p class="note"><a id="poster" href="">Export Poster&hellip;</a> |
+<a id="dlgif" href="#">Save as GIF</a> |
+<a id="poster" href="">Export Poster&hellip;</a> |
 <a id="permalink" href="">Link to this Map</a> |
-<a href="https://seriot.ch/drawing/cartopolis/">Blog Post</a></p>
+<a href="https://seriot.ch/drawing/cartopolis/">Blog Post</a></div>
+<div class="maprow">
+<div class="ladder">Country
+<button id="zout" aria-label="Zoom out">&minus;</button>
+<div id="lcells"></div>
+<button id="zin" aria-label="Zoom in">+</button>
+Street</div>
+<div class="frame">
+<canvas id="map" width="700" height="820" role="img" aria-label="map"></canvas>
+</div>
+</div>
+<div id="printnote">Cartopolis &mdash; Map data &copy; OpenStreetMap contributors</div>
+<div id="where">loading&hellip;</div>
 <p class="note help">
 <b>Usage:</b> Drag the map to pan (the arrow keys work too);
 click the map to re-center; double-click (or double-tap) to zoom in;
@@ -268,20 +268,26 @@ const FULL = URLP.get("full") === "1";
 // horizontal chrome around the pane, defined once as --chrome in the CSS
 const CHROME = parseFloat(
     getComputedStyle(document.documentElement).getPropertyValue("--chrome"));
-// pane size that fills the window: fullmode swaps the 16 px body margin
-// for 6, and 6 px of slack absorbs scrollbars and rounding; 160 adds the
-// ladder row and the #where/#sizerow lines below the map
+// fullmode chrome: --chrome with the 16 px body margin swapped for 6 on
+// both sides, plus 6 px of slack for scrollbars and rounding
+const FULL_CHROME = CHROME - 2 * (16 - 6) + 6;
+// pane size that fills the window; 200 adds the search form, links row
+// and ladder above the map plus the #where line below it
 function fullSize() {
-  return [Math.max(280, Math.min(1600, innerWidth - (CHROME - 2*(16-6)) - 6)),
-          Math.max(280, Math.min(1600, innerHeight - 160))];
+  return [Math.max(280, Math.min(1600, innerWidth - FULL_CHROME)),
+          Math.max(280, Math.min(1600, innerHeight - 200))];
 }
 // display sizes: config stays at the canonical parity pane (350x410);
 // the page picks a comfortable default per device
 const SIZE_NORMAL = [520, 580];
+const R = 6378137;                       // Web Mercator sphere radius
 function mercPt(lat, lon) {
-  const R0 = 6378137;
-  return [R0 * lon * Math.PI / 180,
-          R0 * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360))];
+  return [R * lon * Math.PI / 180,
+          R * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360))];
+}
+function invMerc(x, y) {                 // Mercator meters -> [lat, lon]
+  return [(2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) * 180 / Math.PI,
+          x / R * 180 / Math.PI];
 }
 function fitCanvas() {   // 2x backing store, displayed at 1x CSS pixels
   map.width = CFG.w * 2;
@@ -314,7 +320,7 @@ function fitCanvas() {   // 2x backing store, displayed at 1x CSS pixels
     }
   }
   fitCanvas();
-  const pz = parseInt(URLP.get("z") || URLP.get("zoom"), 10);
+  const pz = parseInt(URLP.get("z"), 10);
   const zi = CFG.zooms.findIndex(zz => zz[0] === pz);
   if (zi >= 0) ZI = zi;
   // &mpp= overrides the level's scale (Mercator meters per pixel) — for
@@ -394,9 +400,8 @@ function stampMarker(r, x, y, marker) {   // the red star on aerial panes
 // bake the 1999 chrome (and the star) into an aerial photo canvas — used
 // by the aerial Save as PNG export
 function bakeAerialChrome(view, ctx) {
-  const SENTL = 0x010203;
   const cr = new Raster(view.w, view.h);
-  cr.fill(SENTL);
+  cr.fill(SENT);
   chromePass({...CFG, notes: CFG.notes.concat("(C)swisstopo")},
              view, cr, COMMON);
   if (star) {
@@ -407,7 +412,7 @@ function bakeAerialChrome(view, ctx) {
   const id = ctx.getImageData(0, 0, view.w, view.h);
   for (let i = 0; i < cr.px.length; i++) {
     const v = cr.px[i];
-    if (v !== SENTL) {
+    if (v !== SENT) {
       const o = i * 4;
       id.data[o] = (v >> 16) & 255;
       id.data[o + 1] = (v >> 8) & 255;
@@ -422,7 +427,7 @@ function bakeAerialChrome(view, ctx) {
 // A layer remembers the world-pixel anchor of its bitmap's top-left corner
 // and the mpp it was rendered at; ppb is world pixels per bitmap pixel
 // (1 for rasters, 0.5 for snapshots of the 2x backing store).
-const SENT = 0x010203;    // transparent sentinel for overlay rasters
+const SENT = 0x010203;    // transparent sentinel for overlay/chrome rasters
 let baseL = null;         // aerial photo / classic poster pane
 let overlayL = null;      // labels + shields + star (star only on aerial)
 let chromeL = null;       // scale bar, credits, border — screen-fixed
@@ -739,15 +744,18 @@ function refresh() {
   scheduleSettle(0);
 }
 
+// wait a beat for the label data so a warm cache never flashes an
+// unlabeled pane — the commonReady hook below settles again once the
+// labels land
+function awaitCommon() {
+  if (COMMON) return;
+  return Promise.race([commonReady, new Promise(r => setTimeout(r, 150))]);
+}
+
 async function buildOverlay(my) {
   const view = camView();
   const {roadDatas, tierDatas} = await gatherView(view, curZoom());
-  // wait a beat for the label data so a warm cache never flashes an
-  // unlabeled pane — the commonReady hook below settles again once the
-  // labels land
-  if (!COMMON) {
-    await Promise.race([commonReady, new Promise(r => setTimeout(r, 150))]);
-  }
+  await awaitCommon();
   if (my !== seq) return;
   const r = new Raster(view.w, view.h);
   r.fill(SENT);
@@ -776,9 +784,7 @@ async function buildChrome(my) {
 
 async function settleAerial(my) {
   const view = camView();
-  if (!COMMON) {
-    await Promise.race([commonReady, new Promise(r => setTimeout(r, 150))]);
-  }
+  await awaitCommon();
   const {cv} = await renderAerial(view);
   if (my !== seq) return;
   const bmp = await createImageBitmap(cv);
@@ -802,9 +808,7 @@ async function settleAerial(my) {
 async function settleClassic(my) {   // posters: one pane, labels baked in
   const view = camView();
   const {roadDatas, tierDatas} = await gatherView(view, curZoom());
-  if (!COMMON) {
-    await Promise.race([commonReady, new Promise(r => setTimeout(r, 150))]);
-  }
+  await awaitCommon();
   if (my !== seq) return;
   const r = renderPane(CFG, view, roadDatas, tierDatas, COMMON, star);
   lastHadLabels = !!COMMON;
@@ -891,10 +895,7 @@ function prefetchRing(my) {
 
 function updateUI() {
   const [zoom, mpp] = CFG.zooms[ZI];
-  const R = 6378137;
-  const lon = camX / R * 180 / Math.PI;
-  const lat = (2 * Math.atan(Math.exp(camY / R)) - Math.PI / 2) *
-      180 / Math.PI;
+  const [lat, lon] = invMerc(camX, camY);
   const ns = lat >= 0 ? "N" : "S", ew = lon >= 0 ? "E" : "W";
   where.textContent =
       `Center: ${Math.abs(lat).toFixed(3)}°${ns}, ` +
@@ -908,9 +909,7 @@ function updateUI() {
   let base = `?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}&z=${zoom}`;
   if (mpp !== MPP0[ZI]) base += `&mpp=${mpp}`;
   if (star) {
-    const slon = star[0] / R * 180 / Math.PI;
-    const slat = (2 * Math.atan(Math.exp(star[1] / R)) - Math.PI / 2) *
-        180 / Math.PI;
+    const [slat, slon] = invMerc(star[0], star[1]);
     base += `&star=${slat.toFixed(5)},${slon.toFixed(5)}`;
   }
   const aer = MODE === "aerial" ? "&aerial=1" : "";
@@ -979,7 +978,14 @@ const lcells = [];
     c.title = `zoom level ${k + 1}`;
     c.setAttribute("role", "button");
     c.setAttribute("aria-label", `zoom level ${k + 1}`);
+    c.tabIndex = 0;                 // role=button must be reachable by Tab
     c.addEventListener("click", () => changeZoom(k));
+    c.addEventListener("keydown", e => {
+      if (e.key === "Enter" || e.key === " ") {
+        changeZoom(k);
+        e.preventDefault();
+      }
+    });
     box.appendChild(c);
     lcells[k] = c;
   }
@@ -1083,9 +1089,19 @@ function jumpTo(m) {
   snapL = overlayL = null;
   refresh();
 }
+const fold = v => v.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+let GAZF = null;    // per-row folded names, built once on the first search
+function foldGaz() {
+  return GAZ.map(row => {
+    const [sid, kind] = row;
+    const name = kind === 5 ? sid : COMMON.strings[sid];
+    const ctx = kind === 4 && row.length > 4 ? COMMON.strings[row[4]] : null;
+    const f = fold(name);
+    return {name, ctx, f, fc: ctx ? f + " " + fold(ctx) : null};
+  });
+}
 async function search(qraw) {
-  const fold = v => v.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-      .toLowerCase();
   // commas become spaces so "rue de la gare, nyon" matches "name context"
   const query = fold(qraw.trim()).replace(/\s*,\s*/g, " ")
       .replace(/\s+/g, " ");
@@ -1097,16 +1113,14 @@ async function search(qraw) {
     msgEl.textContent = "Search is unavailable right now — try again.";
     return;
   }
+  if (!GAZF) GAZF = foldGaz();
   const found = [];
-  for (const row of GAZ) {
-    const [sid, kind, kx, ky] = row;
-    const name = kind === 5 ? sid : COMMON.strings[sid];
-    const ctx = kind === 4 && row.length > 4 ? COMMON.strings[row[4]] : null;
-    const f = fold(name);
+  for (let i = 0; i < GAZ.length; i++) {
+    const [, kind, kx, ky] = GAZ[i];
+    const {name, ctx, f, fc} = GAZF[i];
     let tier = f === query ? 0 : f.startsWith(query) ? 1
         : f.includes(query) ? 2 : 3;
-    if (tier === 3 && ctx) {                  // try "name context" too
-      const fc = f + " " + fold(ctx);
+    if (tier === 3 && fc) {                   // try "name context" too
       tier = fc === query ? 0 : fc.startsWith(query) ? 1
           : fc.includes(query) ? 2 : 3;
     }
