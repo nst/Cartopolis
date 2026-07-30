@@ -1,0 +1,18 @@
+services:
+  cartopolis:
+    build: .
+    ports:
+      - "8098:8098"
+    environment:
+      BBOX: ${BBOX}
+      CENTER: ${CENTER}
+      NAME: ${NAME:-}
+      FORCE_REBAKE: ${FORCE_REBAKE:-0}
+    volumes:
+      - ${PBF_FILE}:/data/extract.pbf:ro
+      - cache_data:/data/cache
+      - baked_data:/app/output
+
+volumes:
+  cache_data:
+  baked_data:

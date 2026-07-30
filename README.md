@@ -21,6 +21,16 @@ python3 python/bake.py --pbf switzerland-latest.osm.pbf \
 cd cartopolis && python3 -m http.server 8098     # fetch() needs http://
 ```
 
+### Run with Docker
+
+```sh
+cp .env.example .env   # edit PBF_FILE / BBOX / CENTER / NAME for your extract
+docker compose up
+```
+
+First `up` bakes into a named volume (skipped on later `up`s unless
+`FORCE_REBAKE=1`), then serves on `http://localhost:8098`.
+
 Upload the `cartopolis/` folder to any static host. You get smooth drag-to-pan with inertia (the 2005 slippy-map trick applied to 1999 cartography — pre-rendered aliased tiles translated by whole pixels, labels re-placed when the map settles), discrete zoom levels, search (places and streets with per-town disambiguation), click-to-recenter, full-screen, an Aerial Photo view (current swisstopo imagery, saved as PNG), and "Save as GIF" — a real GIF89a from the project's own encoder, not a canvas screenshot.
 
 A whole-Switzerland bake takes roughly 15 minutes and produces about 500 MB of packs; a Lac Léman arc is ~46 MB. For production hosting (immutable caching, pre-compressed indexes, Range requests), see `cartopolis/README.txt` and the committed `htaccess` / `nginx-example.conf`.
