@@ -486,17 +486,20 @@ def _load_font(size, bold, italic):
         paths = (
             "/System/Library/Fonts/Supplemental/Times New Roman Italic.ttf",
             "/System/Library/Fonts/Supplemental/Georgia Italic.ttf",
+            "/usr/share/fonts/truetype/msttcorefonts/Times_New_Roman_Italic.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf",
             "C:/Windows/Fonts/timesi.ttf")
     else:
         paths = (
             ("/System/Library/Fonts/Supplemental/Tahoma Bold.ttf",
              "/System/Library/Fonts/Supplemental/Verdana Bold.ttf",
+             "/usr/share/fonts/truetype/msttcorefonts/Verdana_Bold.ttf",
              "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
              "C:/Windows/Fonts/tahomabd.ttf",
              "C:/Windows/Fonts/arialbd.ttf") if bold else
             ("/System/Library/Fonts/Supplemental/Microsoft Sans Serif.ttf",
              "/System/Library/Fonts/Supplemental/Tahoma.ttf",
+             "/usr/share/fonts/truetype/msttcorefonts/Verdana.ttf",
              "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
              "C:/Windows/Fonts/micross.ttf",
              "C:/Windows/Fonts/arial.ttf"))
